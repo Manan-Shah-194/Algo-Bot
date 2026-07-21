@@ -2,8 +2,14 @@ import "./globals.css";
 import Navbar from "@/components/Navbar";
 
 export const metadata = {
-  title: "Stock Advisor",
-  description: "Market data, portfolio tracking, and AI-powered recommendations",
+  title: "Algo Bot — Stock Advisor",
+  description: "AI-powered stock advisory for Indian markets",
+  manifest: "/manifest.json",
+  icons: {
+    icon: "/icon.png",
+    apple: "/icon.png",
+  },
+  themeColor: "#0a1628",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
