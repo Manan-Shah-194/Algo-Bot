@@ -1,0 +1,6 @@
+.env
+.env.local
+.env*.local
+.state_start.log
+node_modules
+.next

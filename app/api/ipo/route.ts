@@ -1,0 +1,60 @@
+import { NextResponse } from "next/server";
+import { addIPO, updateIPO, deleteIPO, getIPO, listIPOs, getIPODashboard, analyzeIPO } from "../../../lib/ipo-intelligence";
+
+export async function GET(req: Request) {
+  const { searchParams } = new URL(req.url);
+  const id = searchParams.get("id");
+  const action = searchParams.get("action");
+  const status = searchParams.get("status");
+
+  if (action === "dashboard") {
+    const dashboard = await getIPODashboard();
+    return NextResponse.json(dashboard);
+  }
+
+  if (action === "analyze" && id) {
+    const analysis = await analyzeIPO(Number(id));
+    if (!analysis) return NextResponse.json({ error: "IPO not found" }, { status: 404 });
+    return NextResponse.json(analysis);
+  }
+
+  if (id) {
+    const ipo = await getIPO(Number(id));
+    if (!ipo) return NextResponse.json({ error: "IPO not found" }, { status: 404 });
+    return NextResponse.json(ipo);
+  }
+
+  const ipos = await listIPOs(status as any ?? undefined);
+  return NextResponse.json({ ipos });
+}
+
+export async function POST(req: Request) {
+  try {
+    const body = await req.json();
+    if (!body.company_name) return NextResponse.json({ error: "company_name required" }, { status: 400 });
+    const ipo = await addIPO(body);
+    return NextResponse.json(ipo, { status: 201 });
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message }, { status: 500 });
+  }
+}
+
+export async function PUT(req: Request) {
+  try {
+    const body = await req.json();
+    if (!body.id) return NextResponse.json({ error: "id required" }, { status: 400 });
+    const ipo = await updateIPO(body.id, body);
+    if (!ipo) return NextResponse.json({ error: "IPO not found" }, { status: 404 });
+    return NextResponse.json(ipo);
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: Request) {
+  const { searchParams } = new URL(req.url);
+  const id = searchParams.get("id");
+  if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
+  await deleteIPO(Number(id));
+  return NextResponse.json({ ok: true });
+}

@@ -1,0 +1,15 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getProvider } from "@/lib/data-providers";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(req: NextRequest) {
+  const q = new URL(req.url).searchParams.get("q") || "";
+  if (!q.trim()) return NextResponse.json({ error: "?q= required" }, { status: 400 });
+  try {
+    return NextResponse.json(await getProvider().searchSymbols(q));
+  } catch (e: any) {
+    return NextResponse.json({ error: String(e?.message || e) }, { status: 500 });
+  }
+}
