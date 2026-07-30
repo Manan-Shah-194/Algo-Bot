@@ -11,6 +11,7 @@ interface IPOEntry {
   listing_price: number | null; current_price: number | null;
   notes: string; ai_summary: string;
   is_live?: boolean;
+  ipo_type?: string | null;
 }
 
 interface IPOAnalysis {
@@ -26,13 +27,33 @@ interface Dashboard {
   performance_stats: { total_listed_ytd: number; avg_listing_gain: number; positive_listings_pct: number; };
 }
 
+type BoardFilter = "all" | "mainboard" | "sme";
+
+function classifyBoard(ipo: IPOEntry): "mainboard" | "sme" | "unknown" {
+  const t = (ipo.ipo_type || ipo.notes || "").toLowerCase();
+  if (t.includes("sme")) return "sme";
+  if (t.includes("main")) return "mainboard";
+  if (ipo.issue_size && ipo.issue_size >= 100) return "mainboard";
+  if (ipo.issue_size && ipo.issue_size < 100) return "sme";
+  return "unknown";
+}
+
+function filterByBoard(ipos: IPOEntry[], board: BoardFilter): IPOEntry[] {
+  if (board === "all") return ipos;
+  return ipos.filter(ipo => {
+    const b = classifyBoard(ipo);
+    return b === board || b === "unknown";
+  });
+}
+
 export default function IPOPage() {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [analysis, setAnalysis] = useState<IPOAnalysis | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
-  const [form, setForm] = useState({ company_name: "", symbol: "", issue_size: "", price_band_low: "", price_band_high: "", open_date: "", close_date: "", status: "upcoming", gmp: "", notes: "" });
+  const [boardFilter, setBoardFilter] = useState<BoardFilter>("all");
+  const [form, setForm] = useState({ company_name: "", symbol: "", issue_size: "", price_band_low: "", price_band_high: "", open_date: "", close_date: "", status: "upcoming", gmp: "", notes: "", ipo_type: "Mainboard" });
 
   const loadDashboard = useCallback(async () => {
     const res = await fetch("/api/ipo?action=dashboard");
@@ -44,14 +65,13 @@ export default function IPOPage() {
 
   async function refreshGMP() {
     setRefreshing(true);
-    // Force fresh fetch by calling the live endpoint (cache will be populated)
     await fetch("/api/ipo?action=live");
     await loadDashboard();
     setRefreshing(false);
   }
 
   async function analyzeIPO(id: number) {
-    if (id < 0) return; // Can't analyze live-only entries
+    if (id < 0) return;
     const res = await fetch(`/api/ipo?action=analyze&id=${id}`);
     setAnalysis(await res.json());
   }
@@ -66,16 +86,17 @@ export default function IPOPage() {
         price_band_low: form.price_band_low ? Number(form.price_band_low) : null,
         price_band_high: form.price_band_high ? Number(form.price_band_high) : null,
         open_date: form.open_date || null, close_date: form.close_date || null,
-        status: form.status, gmp: form.gmp ? Number(form.gmp) : null, notes: form.notes,
+        status: form.status, gmp: form.gmp ? Number(form.gmp) : null,
+        notes: form.ipo_type ? `Type: ${form.ipo_type}` : form.notes,
       }),
     });
     setShowAdd(false);
-    setForm({ company_name: "", symbol: "", issue_size: "", price_band_low: "", price_band_high: "", open_date: "", close_date: "", status: "upcoming", gmp: "", notes: "" });
+    setForm({ company_name: "", symbol: "", issue_size: "", price_band_low: "", price_band_high: "", open_date: "", close_date: "", status: "upcoming", gmp: "", notes: "", ipo_type: "Mainboard" });
     loadDashboard();
   }
 
   async function removeIPO(id: number) {
-    if (id < 0) return; // Can't delete live entries
+    if (id < 0) return;
     await fetch(`/api/ipo?id=${id}`, { method: "DELETE" });
     loadDashboard();
   }
@@ -102,15 +123,21 @@ export default function IPOPage() {
 
   function renderIPOCard(ipo: IPOEntry) {
     const isLive = !!(ipo as any).is_live;
+    const board = classifyBoard(ipo);
     return (
       <div key={`${isLive ? "live" : "db"}-${ipo.id}`} className="bg-white dark:bg-navy-800 rounded-xl border border-slate-200 dark:border-navy-700 p-4">
         <div className="flex items-start justify-between">
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <div className="font-medium text-sm text-navy-950 dark:text-white truncate">{ipo.company_name}</div>
               {isLive && (
                 <span className="flex-shrink-0 text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-semibold uppercase tracking-wider">
                   Live
+                </span>
+              )}
+              {board !== "unknown" && (
+                <span className={`flex-shrink-0 text-[9px] px-1.5 py-0.5 rounded-full font-semibold uppercase tracking-wider ${board === "sme" ? "bg-purple-500/20 text-purple-400 border border-purple-500/30" : "bg-blue-500/20 text-blue-400 border border-blue-500/30"}`}>
+                  {board === "sme" ? "SME" : "Mainboard"}
                 </span>
               )}
             </div>
@@ -144,9 +171,24 @@ export default function IPOPage() {
     );
   }
 
+  function renderSection(title: string, ipos: IPOEntry[], color: string) {
+    const filtered = filterByBoard(ipos, boardFilter);
+    if (filtered.length === 0) return null;
+    return (
+      <div>
+        <h3 className={`font-semibold text-navy-950 dark:text-white mb-3 ${color}`}>
+          {title} ({filtered.length})
+        </h3>
+        <div className="space-y-2">{filtered.map(renderIPOCard)}</div>
+      </div>
+    );
+  }
+
+  const hasAny = dashboard && (dashboard.open.length > 0 || dashboard.upcoming.length > 0 || dashboard.recently_listed.length > 0);
+
   return (
     <main className="max-w-5xl mx-auto px-4 py-8">
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex items-center justify-between mb-4">
         <div>
           <h1 className="text-2xl font-bold text-navy-950 dark:text-white">IPO Intelligence</h1>
           <p className="text-sm text-slate-400">
@@ -167,6 +209,19 @@ export default function IPOPage() {
         </div>
       </div>
 
+      {/* Board Filter Tabs */}
+      <div className="flex items-center gap-1 mb-6 bg-navy-800/50 rounded-xl p-1 w-fit">
+        {(["all", "mainboard", "sme"] as BoardFilter[]).map(tab => (
+          <button
+            key={tab}
+            onClick={() => setBoardFilter(tab)}
+            className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors ${boardFilter === tab ? "bg-gold-500 text-navy-950" : "text-slate-400 hover:text-white"}`}
+          >
+            {tab === "all" ? "All IPOs" : tab === "mainboard" ? "Mainboard" : "SME"}
+          </button>
+        ))}
+      </div>
+
       {showAdd && (
         <div className="mb-6 bg-white dark:bg-navy-800 rounded-xl border border-slate-200 dark:border-navy-700 p-6 space-y-3">
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -180,6 +235,10 @@ export default function IPOPage() {
             <input value={form.close_date} onChange={e => setForm({ ...form, close_date: e.target.value })} type="date" className="px-3 py-2 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-900 dark:text-slate-100 rounded-xl text-sm" />
             <select value={form.status} onChange={e => setForm({ ...form, status: e.target.value })} className="px-3 py-2 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-900 dark:text-slate-100 rounded-xl text-sm">
               {["upcoming", "open", "closed", "listed"].map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+            <select value={form.ipo_type} onChange={e => setForm({ ...form, ipo_type: e.target.value })} className="px-3 py-2 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-900 dark:text-slate-100 rounded-xl text-sm">
+              <option value="Mainboard">Mainboard</option>
+              <option value="SME">SME</option>
             </select>
           </div>
           <div className="flex gap-3">
@@ -218,23 +277,27 @@ export default function IPOPage() {
 
       {dashboard && (
         <div className="space-y-6">
-          {dashboard.open.length > 0 && (
-            <div><h3 className="font-semibold text-navy-950 dark:text-white mb-3 text-green-400">Open IPOs ({dashboard.open.length})</h3>
-              <div className="space-y-2">{dashboard.open.map(renderIPOCard)}</div></div>
+          {renderSection("Open IPOs", dashboard.open, "text-green-400")}
+          {renderSection("Upcoming IPOs", dashboard.upcoming, "")}
+          {renderSection("Recently Listed", dashboard.recently_listed, "")}
+          {hasAny && filterByBoard([...dashboard.open, ...dashboard.upcoming, ...dashboard.recently_listed], boardFilter).length === 0 && (
+            <div className="text-center py-8 text-slate-400">No {boardFilter === "sme" ? "SME" : "Mainboard"} IPOs found. Try switching the filter or refresh GMP.</div>
           )}
-          {dashboard.upcoming.length > 0 && (
-            <div><h3 className="font-semibold text-navy-950 dark:text-white mb-3">Upcoming IPOs ({dashboard.upcoming.length})</h3>
-              <div className="space-y-2">{dashboard.upcoming.map(renderIPOCard)}</div></div>
-          )}
-          {dashboard.recently_listed.length > 0 && (
-            <div><h3 className="font-semibold text-navy-950 dark:text-white mb-3">Recently Listed ({dashboard.recently_listed.length})</h3>
-              <div className="space-y-2">{dashboard.recently_listed.map(renderIPOCard)}</div></div>
-          )}
-          {dashboard.upcoming.length === 0 && dashboard.open.length === 0 && dashboard.recently_listed.length === 0 && (
-            <div className="text-center py-8 text-slate-400">No IPOs tracked yet. Click "Refresh GMP" to fetch live data, or add one manually.</div>
+          {!hasAny && (
+            <div className="text-center py-8 text-slate-400">No IPOs tracked yet. Click &quot;Refresh GMP&quot; to fetch live data, or add one manually.</div>
           )}
         </div>
       )}
+
+      {/* Data Source Info */}
+      <div className="mt-8 p-4 bg-navy-800/30 rounded-xl border border-navy-700/50">
+        <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">Data Sources</h4>
+        <div className="text-[11px] text-slate-500 space-y-1">
+          <div><span className="text-slate-400 font-medium">GMP Data:</span> investorgain.com (primary), ipowatch.in (fallback) — refreshed every 30 minutes</div>
+          <div><span className="text-slate-400 font-medium">IPO Type:</span> SME/Mainboard classification from ipowatch.in; inferred from issue size when unavailable (&#8805;100Cr = Mainboard)</div>
+          <div><span className="text-slate-400 font-medium">Note:</span> GMP is an unofficial grey market indicator and may not reflect actual listing performance</div>
+        </div>
+      </div>
     </main>
   );
 }

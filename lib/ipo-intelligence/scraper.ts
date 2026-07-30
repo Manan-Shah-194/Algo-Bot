@@ -251,9 +251,9 @@ export async function fetchLiveIPOData(): Promise<LiveIPO[]> {
 /**
  * Convert a LiveIPO to an IPOEntry-compatible shape (with negative id to distinguish from DB entries).
  */
-export function liveIPOToEntry(live: LiveIPO, index: number): IPOEntry & { is_live: boolean } {
+export function liveIPOToEntry(live: LiveIPO, index: number): IPOEntry & { is_live: boolean; ipo_type: string | null } {
   return {
-    id: -(index + 1), // negative IDs for live entries
+    id: -(index + 1),
     company_name: live.company_name,
     symbol: null,
     issue_size: null,
@@ -269,12 +269,13 @@ export function liveIPOToEntry(live: LiveIPO, index: number): IPOEntry & { is_li
     subscription_qib: null,
     listing_price: null,
     current_price: null,
-    notes: live.ipo_type ? `Type: ${live.ipo_type}` : "",
+    notes: "",
     ai_summary: live.listing_gain_pct !== null
       ? `Est. listing gain: ${live.listing_gain_pct}%`
       : "",
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
     is_live: true,
+    ipo_type: live.ipo_type,
   };
 }
