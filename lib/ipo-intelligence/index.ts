@@ -170,5 +170,4 @@ export async function analyzeIPO(id: number): Promise<IPOAnalysis | null> {
   };
 }
 
-export { fetchLiveIPOs };
 export type { IPOEntry, IPOAnalysis, IPODashboard };
