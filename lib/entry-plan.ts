@@ -292,7 +292,7 @@ function detectEntrySignals(
   }
 
   // 7. Volatility Condition
-  if (ind.volState === "compressed") {
+  if (ind.volState === "contraction") {
     signals.push({
       signal: "Volatility Compressed — Setup Forming",
       type: "bullish",
@@ -535,7 +535,9 @@ function computeAccumulationPlan(price: number): AccumulationMilestone[] {
   ];
 
   return milestones.map((m) => ({
-    ...m,
+    pct_from_ltp: m.pct,
+    label: m.label,
+    action: m.action,
     price: Math.round(price * (1 + m.pct / 100) * 100) / 100,
   }));
 }
