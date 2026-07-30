@@ -171,6 +171,13 @@ export default function StockPage() {
   const [exitLoading, setExitLoading] = useState(false);
   const [exitEntryPrice, setExitEntryPrice] = useState("");
   const [showExitPlan, setShowExitPlan] = useState(false);
+  const [lossTolerance, setLossTolerance] = useState("15");
+
+  // Entry Plan
+  const [entryPlan, setEntryPlan] = useState<any | null>(null);
+  const [entryLoading, setEntryLoading] = useState(false);
+  const [showEntryPlan, setShowEntryPlan] = useState(false);
+  const [entryError, setEntryError] = useState<string | null>(null);
 
   const loadCore = useCallback(async () => {
     setError(null);
@@ -254,7 +261,8 @@ export default function StockPage() {
     setExitError(null);
     try {
       const entryParam = customEntry || exitEntryPrice;
-      const url = `/api/exit-plan?ticker=${encodeURIComponent(symbol)}${entryParam ? `&entry=${entryParam}` : ""}`;
+      const tol = lossTolerance || "15";
+      const url = `/api/exit-plan?ticker=${encodeURIComponent(symbol)}${entryParam ? `&entry=${entryParam}` : ""}&tolerance=${tol}`;
       const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
@@ -270,6 +278,24 @@ export default function StockPage() {
       setExitError("Network error — check your connection");
     } finally {
       setExitLoading(false);
+    }
+  }
+
+  async function fetchEntryPlan() {
+    setEntryLoading(true);
+    setEntryError(null);
+    try {
+      const res = await fetch(`/api/entry-plan?ticker=${encodeURIComponent(symbol)}`);
+      if (res.ok) {
+        setEntryPlan(await res.json());
+        setShowEntryPlan(true);
+      } else {
+        setEntryError("Failed to compute entry plan — try again");
+      }
+    } catch {
+      setEntryError("Network error — check your connection");
+    } finally {
+      setEntryLoading(false);
     }
   }
 
@@ -662,7 +688,7 @@ export default function StockPage() {
             <h2 className="text-sm font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wide">Exit Plan</h2>
             <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">Calculate stop-loss levels, targets, and exit urgency</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <input
               type="number"
               step="any"
@@ -671,6 +697,19 @@ export default function StockPage() {
               onChange={(e) => setExitEntryPrice(e.target.value)}
               className="w-36 px-3 py-1.5 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-navy-500"
             />
+            <div className="flex items-center gap-1">
+              <label className="text-xs text-slate-400 dark:text-slate-500 whitespace-nowrap">Loss tolerance</label>
+              <input
+                type="number"
+                step="1"
+                min="1"
+                max="50"
+                value={lossTolerance}
+                onChange={(e) => setLossTolerance(e.target.value)}
+                className="w-16 px-2 py-1.5 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-navy-500"
+              />
+              <span className="text-xs text-slate-400">%</span>
+            </div>
             <button
               onClick={() => fetchExitPlan()}
               disabled={exitLoading}
@@ -703,6 +742,46 @@ export default function StockPage() {
         )}
 
         {showExitPlan && exitPlan && <ExitPlanCard plan={exitPlan} />}
+      </div>
+
+      {/* Entry Plan */}
+      <div className="mb-6">
+        <div className="flex items-center justify-between mb-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wide">Entry Plan</h2>
+            <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">When to enter, entry zones, position sizing, and accumulation plan</p>
+          </div>
+          <button
+            onClick={fetchEntryPlan}
+            disabled={entryLoading}
+            className="px-4 py-1.5 bg-emerald-700 text-white rounded-lg text-sm font-medium hover:bg-emerald-600 disabled:opacity-50 transition-colors"
+          >
+            {entryLoading ? "Computing..." : "Plan Entry"}
+          </button>
+        </div>
+
+        {!showEntryPlan && !entryLoading && (
+          <div className="bg-slate-50 dark:bg-navy-900/50 rounded-xl border border-dashed border-slate-300 dark:border-navy-700 p-4 text-center">
+            <p className="text-sm text-slate-400 dark:text-slate-500">
+              Click &quot;Plan Entry&quot; to get entry zones, position sizing, and accumulation plan
+            </p>
+          </div>
+        )}
+
+        {entryLoading && (
+          <div className="bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 shadow-card p-6 text-center">
+            <div className="inline-block w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin mb-2" />
+            <p className="text-sm text-slate-500 dark:text-slate-400">Analysing entry signals...</p>
+          </div>
+        )}
+
+        {entryError && (
+          <div className="bg-red-50 dark:bg-red-900/10 text-red-600 dark:text-red-400 text-sm px-4 py-3 rounded-xl border border-red-200 dark:border-red-800">
+            {entryError}
+          </div>
+        )}
+
+        {showEntryPlan && entryPlan && <EntryPlanCard plan={entryPlan} />}
       </div>
 
       {/* Financials */}
@@ -1331,6 +1410,181 @@ function ExitPlanCard({ plan }: { plan: any }) {
                   <div className="text-right">
                     <span className="text-xs font-bold text-blue-600 dark:text-blue-400">₹{l.price.toLocaleString("en-IN")}</span>
                     <div className="text-[10px] text-slate-400 dark:text-slate-500">{l.note}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Entry Plan Card ──────────────────────────────────────────────────
+
+const READINESS_STYLES: Record<string, { bg: string; text: string; border: string; label: string }> = {
+  BUY_NOW: { bg: "bg-emerald-50 dark:bg-emerald-900/20", text: "text-emerald-700 dark:text-emerald-400", border: "border-emerald-300 dark:border-emerald-800", label: "BUY NOW" },
+  SCALE_IN: { bg: "bg-green-50 dark:bg-green-900/20", text: "text-green-700 dark:text-green-400", border: "border-green-300 dark:border-green-800", label: "SCALE IN" },
+  WAIT_FOR_PULLBACK: { bg: "bg-amber-50 dark:bg-amber-900/20", text: "text-amber-700 dark:text-amber-400", border: "border-amber-300 dark:border-amber-800", label: "WAIT FOR PULLBACK" },
+  WAIT_FOR_CONFIRMATION: { bg: "bg-yellow-50 dark:bg-yellow-900/20", text: "text-yellow-700 dark:text-yellow-400", border: "border-yellow-300 dark:border-yellow-800", label: "WAIT FOR CONFIRMATION" },
+  AVOID: { bg: "bg-red-50 dark:bg-red-900/20", text: "text-red-700 dark:text-red-400", border: "border-red-300 dark:border-red-800", label: "AVOID" },
+};
+
+const ZONE_COLORS: Record<string, string> = {
+  ideal_entry: "bg-emerald-500",
+  aggressive_entry: "bg-amber-500",
+  conservative_entry: "bg-blue-500",
+  avoid_above: "bg-red-500",
+};
+
+function EntryPlanCard({ plan }: { plan: any }) {
+  const [showSignals, setShowSignals] = useState(plan.readiness === "BUY_NOW" || plan.readiness === "SCALE_IN");
+  const [showZones, setShowZones] = useState(false);
+  const [showPosition, setShowPosition] = useState(false);
+  const [showAccumulation, setShowAccumulation] = useState(false);
+
+  const style = READINESS_STYLES[plan.readiness] || READINESS_STYLES.WAIT_FOR_CONFIRMATION;
+  const bullish = plan.signals.filter((s: any) => s.type === "bullish").length;
+  const bearish = plan.signals.filter((s: any) => s.type === "bearish").length;
+
+  return (
+    <div className={`${style.bg} rounded-xl border ${style.border} shadow-card overflow-hidden`}>
+      {/* Header */}
+      <div className="p-4">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-3">
+            <span className={`px-3 py-1 rounded-full text-xs font-bold ${style.text} border ${style.border}`}>
+              {style.label}
+            </span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Readiness: <span className="font-bold">{plan.readiness_score}</span>/100
+            </span>
+            <div className="w-24 h-1.5 bg-slate-200 dark:bg-navy-700 rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${plan.readiness_score >= 60 ? "bg-emerald-500" : plan.readiness_score >= 40 ? "bg-amber-500" : "bg-red-500"}`}
+                style={{ width: `${plan.readiness_score}%` }}
+              />
+            </div>
+          </div>
+          <span className="text-sm font-bold text-slate-700 dark:text-slate-200">LTP ₹{plan.ltp?.toLocaleString("en-IN")}</span>
+        </div>
+        <p className={`text-sm ${style.text} leading-relaxed`}>{plan.summary}</p>
+      </div>
+
+      {/* Key Levels */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-4 pb-4">
+        {plan.ideal_entry != null && (
+          <div><div className="text-[10px] uppercase text-slate-400 dark:text-slate-500 tracking-wide">Ideal Entry</div><div className="text-sm font-bold text-emerald-600 dark:text-emerald-400">₹{plan.ideal_entry.toLocaleString("en-IN")}</div></div>
+        )}
+        {plan.stop_loss != null && (
+          <div><div className="text-[10px] uppercase text-slate-400 dark:text-slate-500 tracking-wide">Stop Loss</div><div className="text-sm font-bold text-red-600 dark:text-red-400">₹{plan.stop_loss.toLocaleString("en-IN")}</div></div>
+        )}
+        {plan.first_target != null && (
+          <div><div className="text-[10px] uppercase text-slate-400 dark:text-slate-500 tracking-wide">First Target</div><div className="text-sm font-bold text-blue-600 dark:text-blue-400">₹{plan.first_target.toLocaleString("en-IN")}</div></div>
+        )}
+        {plan.risk_reward_ratio != null && (
+          <div><div className="text-[10px] uppercase text-slate-400 dark:text-slate-500 tracking-wide">Risk:Reward</div><div className="text-sm font-bold text-navy-800 dark:text-gold-400">1:{plan.risk_reward_ratio}</div></div>
+        )}
+      </div>
+
+      {/* Active Signals */}
+      {plan.signals?.length > 0 && (
+        <div className="border-t border-slate-200/50 dark:border-navy-700 px-4 py-3">
+          <button onClick={() => setShowSignals(!showSignals)} className="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <span>Entry Signals &nbsp; <span className="text-emerald-600">{bullish} bullish</span> &nbsp; <span className="text-red-500">{bearish} bearish</span></span>
+            <span className="text-xs text-slate-400">{showSignals ? "▲" : "▼"}</span>
+          </button>
+          {showSignals && (
+            <div className="mt-3 space-y-2">
+              {plan.signals.map((s: any, i: number) => (
+                <div key={i} className={`flex items-start gap-2 px-3 py-2 rounded-lg text-xs ${s.type === "bullish" ? "bg-emerald-50/60 dark:bg-emerald-900/10" : s.type === "bearish" ? "bg-red-50/60 dark:bg-red-900/10" : "bg-slate-50/60 dark:bg-navy-800/50"}`}>
+                  <span className={`mt-0.5 ${s.type === "bullish" ? "text-emerald-600" : s.type === "bearish" ? "text-red-500" : "text-slate-400"}`}>
+                    {s.type === "bullish" ? "▲" : s.type === "bearish" ? "▼" : "●"}
+                  </span>
+                  <div>
+                    <span className="font-bold text-slate-700 dark:text-slate-200">{s.signal}</span>
+                    <span className="text-slate-500 dark:text-slate-400 ml-1.5">{s.detail}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Entry Zones */}
+      {plan.entry_zones?.length > 0 && (
+        <div className="border-t border-slate-200/50 dark:border-navy-700 px-4 py-3">
+          <button onClick={() => setShowZones(!showZones)} className="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <span>Entry Zones ({plan.entry_zones.length})</span>
+            <span className="text-xs text-slate-400">{showZones ? "▲" : "▼"}</span>
+          </button>
+          {showZones && (
+            <div className="mt-3 space-y-1">
+              {plan.entry_zones.map((z: any, i: number) => (
+                <div key={i} className="flex items-center justify-between py-1.5 border-b border-slate-50 dark:border-navy-800 last:border-0">
+                  <div className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full ${ZONE_COLORS[z.type] || "bg-slate-400"}`} />
+                    <span className="text-xs text-slate-600 dark:text-slate-300">{z.label}</span>
+                  </div>
+                  <div className="text-right">
+                    <span className={`text-xs font-bold ${z.type === "avoid_above" ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                      ₹{z.price.toLocaleString("en-IN")}
+                    </span>
+                    <div className="text-[10px] text-slate-400 dark:text-slate-500 max-w-48 truncate">{z.note}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Position Sizing Guide */}
+      {plan.position_guide?.length > 0 && (
+        <div className="border-t border-slate-200/50 dark:border-navy-700 px-4 py-3">
+          <button onClick={() => setShowPosition(!showPosition)} className="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <span>Position Sizing Guide</span>
+            <span className="text-xs text-slate-400">{showPosition ? "▲" : "▼"}</span>
+          </button>
+          {showPosition && (
+            <div className="mt-3 space-y-2">
+              {plan.position_guide.map((g: any, i: number) => (
+                <div key={i} className="flex items-center gap-3 py-2">
+                  <div className="shrink-0 w-12 h-12 rounded-lg bg-navy-100 dark:bg-navy-800 flex items-center justify-center">
+                    <span className="text-sm font-bold text-navy-800 dark:text-gold-400">{g.allocation_pct}%</span>
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">{g.label}</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">{g.trigger}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Accumulation Plan */}
+      {plan.accumulation_plan?.length > 0 && (
+        <div className="border-t border-slate-200/50 dark:border-navy-700 px-4 py-3">
+          <button onClick={() => setShowAccumulation(!showAccumulation)} className="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <span>Accumulation Plan</span>
+            <span className="text-xs text-slate-400">{showAccumulation ? "▲" : "▼"}</span>
+          </button>
+          {showAccumulation && (
+            <div className="mt-3 space-y-1">
+              {plan.accumulation_plan.map((m: any, i: number) => (
+                <div key={i} className={`flex items-center justify-between py-1.5 border-b border-slate-50 dark:border-navy-800 last:border-0 ${m.pct_from_ltp === 0 ? "bg-navy-50/50 dark:bg-navy-800/50 rounded px-2 -mx-2" : ""}`}>
+                  <div className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full ${m.pct_from_ltp <= 0 ? "bg-emerald-500" : "bg-red-400"}`} />
+                    <span className="text-xs text-slate-600 dark:text-slate-300">{m.label}</span>
+                    {m.pct_from_ltp !== 0 && <span className="text-[10px] text-slate-400">({m.pct_from_ltp > 0 ? "+" : ""}{m.pct_from_ltp}%)</span>}
+                  </div>
+                  <div className="text-right">
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-200">₹{m.price.toLocaleString("en-IN")}</span>
+                    <div className="text-[10px] text-slate-400 dark:text-slate-500 max-w-52 truncate">{m.action}</div>
                   </div>
                 </div>
               ))}

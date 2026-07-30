@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 
 interface IPOEntry {
   id: number; company_name: string; symbol: string | null; issue_size: number | null;
@@ -10,6 +10,7 @@ interface IPOEntry {
   subscription_hni: number | null; subscription_qib: number | null;
   listing_price: number | null; current_price: number | null;
   notes: string; ai_summary: string;
+  is_live?: boolean;
 }
 
 interface IPOAnalysis {
@@ -21,6 +22,7 @@ interface IPOAnalysis {
 
 interface Dashboard {
   upcoming: IPOEntry[]; open: IPOEntry[]; recently_listed: IPOEntry[];
+  live_count?: number;
   performance_stats: { total_listed_ytd: number; avg_listing_gain: number; positive_listings_pct: number; };
 }
 
@@ -28,18 +30,28 @@ export default function IPOPage() {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [analysis, setAnalysis] = useState<IPOAnalysis | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState({ company_name: "", symbol: "", issue_size: "", price_band_low: "", price_band_high: "", open_date: "", close_date: "", status: "upcoming", gmp: "", notes: "" });
 
-  useEffect(() => { loadDashboard(); }, []);
-
-  async function loadDashboard() {
+  const loadDashboard = useCallback(async () => {
     const res = await fetch("/api/ipo?action=dashboard");
     setDashboard(await res.json());
     setLoading(false);
+  }, []);
+
+  useEffect(() => { loadDashboard(); }, [loadDashboard]);
+
+  async function refreshGMP() {
+    setRefreshing(true);
+    // Force fresh fetch by calling the live endpoint (cache will be populated)
+    await fetch("/api/ipo?action=live");
+    await loadDashboard();
+    setRefreshing(false);
   }
 
   async function analyzeIPO(id: number) {
+    if (id < 0) return; // Can't analyze live-only entries
     const res = await fetch(`/api/ipo?action=analyze&id=${id}`);
     setAnalysis(await res.json());
   }
@@ -63,27 +75,69 @@ export default function IPOPage() {
   }
 
   async function removeIPO(id: number) {
+    if (id < 0) return; // Can't delete live entries
     await fetch(`/api/ipo?id=${id}`, { method: "DELETE" });
     loadDashboard();
   }
 
-  function renderIPOCard(ipo: IPOEntry) {
+  function renderGMP(gmp: number | null) {
+    if (gmp === null) return null;
+    const color = gmp > 0 ? "text-green-400" : gmp < 0 ? "text-red-400" : "text-slate-400";
+    const bgColor = gmp > 0 ? "bg-green-500/10" : gmp < 0 ? "bg-red-500/10" : "bg-slate-500/10";
+    const sign = gmp > 0 ? "+" : "";
     return (
-      <div key={ipo.id} className="bg-white dark:bg-navy-800 rounded-xl border border-slate-200 dark:border-navy-700 p-4">
+      <span className={`${color} ${bgColor} font-semibold text-sm px-2 py-0.5 rounded-lg`}>
+        GMP: {sign}{"₹"}{gmp}
+      </span>
+    );
+  }
+
+  function renderGMPPct(gmp: number | null, priceHigh: number | null) {
+    if (gmp === null || !priceHigh) return null;
+    const pct = Math.round((gmp / priceHigh) * 1000) / 10;
+    const color = pct > 0 ? "text-green-400" : pct < 0 ? "text-red-400" : "text-slate-400";
+    const sign = pct > 0 ? "+" : "";
+    return <span className={`${color} text-[10px]`}>({sign}{pct}%)</span>;
+  }
+
+  function renderIPOCard(ipo: IPOEntry) {
+    const isLive = !!(ipo as any).is_live;
+    return (
+      <div key={`${isLive ? "live" : "db"}-${ipo.id}`} className="bg-white dark:bg-navy-800 rounded-xl border border-slate-200 dark:border-navy-700 p-4">
         <div className="flex items-start justify-between">
-          <div>
-            <div className="font-medium text-sm text-navy-950 dark:text-white">{ipo.company_name}</div>
-            {ipo.symbol && <div className="text-[10px] text-gold-500">{ipo.symbol}</div>}
-            <div className="flex items-center gap-2 mt-1">
-              <span className={`text-[10px] px-1.5 py-0.5 rounded ${ipo.status === "open" ? "bg-green-500/20 text-green-400" : ipo.status === "listed" ? "bg-blue-500/20 text-blue-400" : "bg-navy-700 text-slate-400"}`}>{ipo.status}</span>
-              {ipo.price_band_high && <span className="text-[10px] text-slate-500">₹{ipo.price_band_low}–₹{ipo.price_band_high}</span>}
-              {ipo.issue_size && <span className="text-[10px] text-slate-500">₹{ipo.issue_size}Cr</span>}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2">
+              <div className="font-medium text-sm text-navy-950 dark:text-white truncate">{ipo.company_name}</div>
+              {isLive && (
+                <span className="flex-shrink-0 text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-semibold uppercase tracking-wider">
+                  Live
+                </span>
+              )}
             </div>
-            {ipo.gmp !== null && <div className={`text-xs mt-1 ${ipo.gmp >= 0 ? "text-green-400" : "text-red-400"}`}>GMP: ₹{ipo.gmp}</div>}
+            {ipo.symbol && <div className="text-[10px] text-gold-500">{ipo.symbol}</div>}
+            <div className="flex items-center gap-2 mt-1 flex-wrap">
+              <span className={`text-[10px] px-1.5 py-0.5 rounded ${ipo.status === "open" ? "bg-green-500/20 text-green-400" : ipo.status === "listed" ? "bg-blue-500/20 text-blue-400" : "bg-navy-700 text-slate-400"}`}>{ipo.status}</span>
+              {ipo.price_band_high && <span className="text-[10px] text-slate-500">{"₹"}{ipo.price_band_low}{ipo.price_band_low !== ipo.price_band_high ? `–₹${ipo.price_band_high}` : ""}</span>}
+              {ipo.issue_size && <span className="text-[10px] text-slate-500">{"₹"}{ipo.issue_size}Cr</span>}
+            </div>
+            <div className="flex items-center gap-2 mt-1.5">
+              {renderGMP(ipo.gmp)}
+              {renderGMPPct(ipo.gmp, ipo.price_band_high)}
+            </div>
+            {ipo.ai_summary && <div className="text-[10px] text-slate-500 mt-1">{ipo.ai_summary}</div>}
+            {ipo.open_date && (
+              <div className="text-[10px] text-slate-500 mt-1">
+                {ipo.open_date}{ipo.close_date && ipo.close_date !== ipo.open_date ? ` to ${ipo.close_date}` : ""}
+              </div>
+            )}
           </div>
-          <div className="flex gap-2">
-            <button onClick={() => analyzeIPO(ipo.id)} className="text-xs px-3 py-1 rounded-lg bg-gold-500/20 text-gold-500 hover:bg-gold-500/30">Analyze</button>
-            <button onClick={() => removeIPO(ipo.id)} className="text-xs px-3 py-1 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30">Delete</button>
+          <div className="flex gap-2 flex-shrink-0 ml-2">
+            {!isLive && (
+              <>
+                <button onClick={() => analyzeIPO(ipo.id)} className="text-xs px-3 py-1 rounded-lg bg-gold-500/20 text-gold-500 hover:bg-gold-500/30">Analyze</button>
+                <button onClick={() => removeIPO(ipo.id)} className="text-xs px-3 py-1 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30">Delete</button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -95,9 +149,22 @@ export default function IPOPage() {
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold text-navy-950 dark:text-white">IPO Intelligence</h1>
-          <p className="text-sm text-slate-400">Track, analyze, and manage IPO investments.</p>
+          <p className="text-sm text-slate-400">
+            Track, analyze, and manage IPO investments.
+            {dashboard?.live_count ? ` ${dashboard.live_count} live IPOs fetched.` : ""}
+          </p>
         </div>
-        <button onClick={() => setShowAdd(true)} className="bg-gold-500 hover:bg-gold-600 text-navy-950 font-semibold px-4 py-2 rounded-xl text-sm">+ Add IPO</button>
+        <div className="flex gap-2">
+          <button
+            onClick={refreshGMP}
+            disabled={refreshing}
+            className="bg-navy-700 hover:bg-navy-600 disabled:opacity-50 text-white font-medium px-4 py-2 rounded-xl text-sm flex items-center gap-2"
+          >
+            <span className={refreshing ? "animate-spin" : ""}>&#x21bb;</span>
+            {refreshing ? "Refreshing..." : "Refresh GMP"}
+          </button>
+          <button onClick={() => setShowAdd(true)} className="bg-gold-500 hover:bg-gold-600 text-navy-950 font-semibold px-4 py-2 rounded-xl text-sm">+ Add IPO</button>
+        </div>
       </div>
 
       {showAdd && (
@@ -147,7 +214,7 @@ export default function IPOPage() {
         </div>
       )}
 
-      {loading && <div className="text-center py-8 text-slate-400">Loading IPO dashboard…</div>}
+      {loading && <div className="text-center py-8 text-slate-400">Loading IPO dashboard...</div>}
 
       {dashboard && (
         <div className="space-y-6">
@@ -164,7 +231,7 @@ export default function IPOPage() {
               <div className="space-y-2">{dashboard.recently_listed.map(renderIPOCard)}</div></div>
           )}
           {dashboard.upcoming.length === 0 && dashboard.open.length === 0 && dashboard.recently_listed.length === 0 && (
-            <div className="text-center py-8 text-slate-400">No IPOs tracked yet. Add one to get started.</div>
+            <div className="text-center py-8 text-slate-400">No IPOs tracked yet. Click "Refresh GMP" to fetch live data, or add one manually.</div>
           )}
         </div>
       )}

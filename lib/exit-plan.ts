@@ -491,7 +491,12 @@ function computeMilestones(price: number, entryPrice: number): ProfitMilestone[]
 
 // ── Urgency Classification ─────────────────────────────────────────────
 
-function classifyUrgency(signals: ExitSignal[], ind: AllIndicators, pnlPct: number | null): {
+function classifyUrgency(
+  signals: ExitSignal[],
+  ind: AllIndicators,
+  pnlPct: number | null,
+  lossTolerance: number = 15
+): {
   urgency: ExitUrgency;
   score: number;
   summary: string;
@@ -506,7 +511,19 @@ function classifyUrgency(signals: ExitSignal[], ind: AllIndicators, pnlPct: numb
   const netScore = bearishWeight - bullishWeight;
 
   // Normalize to 0-100 urgency score
-  const urgencyScore = Math.min(100, Math.max(0, Math.round(netScore * 3.5)));
+  let urgencyScore = Math.min(100, Math.max(0, Math.round(netScore * 3.5)));
+
+  // Loss tolerance dampening: if loss is within user's tolerance range,
+  // reduce urgency since the user has communicated they can absorb this loss.
+  // This prevents panic-exit signals when losses are modest.
+  const lossIsWithinTolerance = pnlPct != null && pnlPct < 0 && Math.abs(pnlPct) <= lossTolerance;
+  if (lossIsWithinTolerance) {
+    // Scale down urgency proportionally: at 0% loss → full dampening,
+    // approaching tolerance limit → minimal dampening
+    const toleranceUsed = Math.abs(pnlPct!) / lossTolerance; // 0 to 1
+    const dampenFactor = 0.5 + 0.5 * toleranceUsed; // 0.5 at 0% loss, 1.0 at tolerance limit
+    urgencyScore = Math.round(urgencyScore * dampenFactor);
+  }
 
   let urgency: ExitUrgency;
   let summary: string;
@@ -528,10 +545,16 @@ function classifyUrgency(signals: ExitSignal[], ind: AllIndicators, pnlPct: numb
     summary = "No urgent exit signals. Position looks healthy. Maintain current stop loss and let the trend work.";
   }
 
-  // Override for deep losses
-  if (pnlPct != null && pnlPct <= -20 && urgencyScore >= 25) {
+  // Add tolerance context to summary when loss is within tolerance
+  if (lossIsWithinTolerance && (urgency === "EXIT_NOW" || urgency === "BOOK_PARTIAL" || urgency === "TIGHTEN_STOP")) {
+    const remaining = lossTolerance - Math.abs(pnlPct!);
+    summary += ` Loss of ${Math.abs(pnlPct!).toFixed(1)}% is within your ${lossTolerance}% tolerance (${remaining.toFixed(1)}% remaining).`;
+  }
+
+  // Override for losses BEYOND tolerance
+  if (pnlPct != null && Math.abs(pnlPct) > lossTolerance && urgencyScore >= 25) {
     urgency = "EXIT_NOW";
-    summary = `Down ${Math.abs(pnlPct).toFixed(0)}% with deteriorating technicals. Cut losses — capital preservation is priority.`;
+    summary = `Down ${Math.abs(pnlPct).toFixed(0)}% — exceeded your ${lossTolerance}% loss tolerance. Cut losses — capital preservation is priority.`;
   }
 
   return { urgency, score: urgencyScore, summary };
@@ -542,7 +565,8 @@ function classifyUrgency(signals: ExitSignal[], ind: AllIndicators, pnlPct: numb
 export async function computeExitPlan(
   ticker: string,
   entryPrice?: number | null,
-  quantity?: number | null
+  quantity?: number | null,
+  lossTolerance: number = 15
 ): Promise<ExitPlan> {
   const bars = await fetchHistoryOHLCV(ticker);
   if (bars.length < 20) throw new Error("Insufficient price data");
@@ -552,7 +576,7 @@ export async function computeExitPlan(
 
   const price = ind.price;
 
-  // Try to fetch entry price from holdings if not provided
+  // Try to fetch entry price from portfolio (holdings table, then transactions)
   let resolvedEntry = entryPrice ?? null;
   let resolvedQty = quantity ?? null;
   if (resolvedEntry == null) {
@@ -565,8 +589,15 @@ export async function computeExitPlan(
       if (holding) {
         resolvedEntry = holding.avg_buy_price;
         resolvedQty = resolvedQty ?? holding.quantity;
+      } else {
+        const { getPosition } = await import("./transactions");
+        const pos = await getPosition(ticker.toUpperCase());
+        if (pos.quantity > 0) {
+          resolvedEntry = pos.avg_cost;
+          resolvedQty = resolvedQty ?? pos.quantity;
+        }
       }
-    } catch { /* no holdings table or no holding */ }
+    } catch { /* no holdings/transactions table */ }
   }
 
   const pnlPct =
@@ -591,7 +622,7 @@ export async function computeExitPlan(
     : [];
 
   // Classify urgency
-  const { urgency, score, summary } = classifyUrgency(signals, ind, pnlPct);
+  const { urgency, score, summary } = classifyUrgency(signals, ind, pnlPct, lossTolerance);
 
   // Compute recommended stop (best of ATR, MA, support)
   const atrStop = ind.atr14 != null ? price - 2 * ind.atr14 : null;

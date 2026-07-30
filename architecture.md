@@ -890,6 +890,49 @@ use a custom runner and are excluded from vitest via the `include` config.
 
 ## Changelog
 
+### 2026-07-30 — Entry Plan, Exit Plan tolerance, IPO auto-fetch, portfolio fixes
+
+**Entry Plan Engine** (`lib/entry-plan.ts`, `app/api/entry-plan/route.ts`):
+- `computeEntryPlan(ticker)` — mirrors Exit Plan with inverted signal polarity
+- 5 readiness levels: BUY_NOW, SCALE_IN, WAIT_FOR_PULLBACK, WAIT_FOR_CONFIRMATION, AVOID
+- 10 signal categories (MA crossovers, RSI, MACD, volume, support/resistance, etc.)
+- Entry zones (aggressive/ideal/conservative), position sizing guide, accumulation milestones
+- `EntryPlanCard` UI component in stock detail page with collapsible sections
+
+**Exit Plan tolerance** (`lib/exit-plan.ts`, `app/api/exit-plan/route.ts`):
+- `classifyUrgency()` now accepts `lossTolerance` parameter (default 15%)
+- Dampening factor: `0.5 + 0.5 * (|pnlPct| / tolerance)` — halves urgency at 0% loss, full at tolerance limit
+- UI: configurable tolerance input in stock detail Exit Plan section
+- Prevents premature EXIT NOW alerts for small unrealized losses within user's risk appetite
+
+**IPO auto-fetch with live GMP** (`lib/ipo-intelligence/scraper.ts`):
+- Scrapes investorgain.com for live IPO data (current, upcoming, listed)
+- Fallback to ipowatch.in if primary source fails
+- GMP (Grey Market Premium) rates with color coding in IPO dashboard
+- `?action=live` API endpoint, 30-minute TTL cache
+
+**Recommendations page enhancements** (`app/recommendations/page.tsx`):
+- Ownership badges: "In Portfolio" / "In Watchlist" for each stock
+- "Hold" relabeled to "Neutral" for stocks not in portfolio
+- "+ Watchlist" quick-add button for unowned stocks
+- "Consider adding to portfolio" hint for Buy-rated unowned stocks
+
+**Portfolio access unification** (`lib/transactions.ts`, `lib/exit-plan.ts`):
+- `getAllPositions()` now merges legacy `holdings` table entries that lack transactions
+- Exit Plan falls back to `getPosition()` (transactions-based) when `holdings` table has no match
+- Ensures all features (correlation, risk-simulator, smart-alerts, dividends, etc.) see complete portfolio
+
+**Stock autocomplete with live recommendations** (`components/AddHoldingForm.tsx`, `app/watchlist/page.tsx`):
+- Symbol autocomplete dropdown using `/api/markets/search` with keyboard navigation
+- 800ms debounced live recommendation preview (Buy/Hold/Sell badge with score and reasoning)
+- Applied to both portfolio Add Holding form and watchlist Add Symbol form
+
+**PWA icon setup** (`public/manifest.json`, `app/layout.tsx`):
+- PWA manifest with icon configuration
+- Explicit `<head>` tags for favicon, apple-touch-icon, manifest link, theme-color
+
+---
+
 ### 2026-07-19 — Architecture documentation update
 
 - Corrected Copilot intent count from 13 → 19 in lib/ tree, Built section, and Tier 3 changelog

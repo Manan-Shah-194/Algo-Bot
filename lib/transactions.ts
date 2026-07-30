@@ -97,6 +97,27 @@ export async function getAllPositions(): Promise<PortfolioPosition[]> {
     const pos = computePosition(ticker, list);
     positions.push(pos);
   }
+
+  // Merge holdings that have no matching transactions (legacy or directly-added)
+  const coveredTickers = new Set(byTicker.keys());
+  const legacyHoldings = await all<{
+    ticker: string; exchange: string; quantity: number; avg_buy_price: number;
+  }>("SELECT ticker, exchange, quantity, avg_buy_price FROM holdings WHERE quantity > 0");
+
+  for (const h of legacyHoldings) {
+    if (coveredTickers.has(h.ticker)) continue;
+    positions.push({
+      ticker: h.ticker,
+      exchange: h.exchange,
+      quantity: h.quantity,
+      avg_cost: h.avg_buy_price,
+      invested: Math.round(h.quantity * h.avg_buy_price * 100) / 100,
+      realized_pnl: 0,
+      dividend_income: 0,
+      total_fees: 0,
+    });
+  }
+
   return positions;
 }
 

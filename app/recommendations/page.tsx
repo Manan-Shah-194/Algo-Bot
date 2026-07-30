@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import Link from "next/link";
 import { formatINR, signPrefix, CALL_COLORS } from "@/lib/format";
 
@@ -54,6 +54,40 @@ export default function RecommendationsPage() {
   const [filter, setFilter] = useState<FilterCall>("all");
   const [sortKey, setSortKey] = useState<SortKey>("score");
   const [expanded, setExpanded] = useState<string | null>(null);
+
+  // Ownership context
+  const [holdingTickers, setHoldingTickers] = useState<Set<string>>(new Set());
+  const [watchlistTickers, setWatchlistTickers] = useState<Set<string>>(new Set());
+  const [addingToWatchlist, setAddingToWatchlist] = useState<Set<string>>(new Set());
+  const [addedToWatchlist, setAddedToWatchlist] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    Promise.all([
+      fetch("/api/holdings").then(r => r.ok ? r.json() : []).catch(() => []),
+      fetch("/api/markets/watchlist").then(r => r.ok ? r.json() : []).catch(() => []),
+    ]).then(([holdings, watchlist]) => {
+      setHoldingTickers(new Set((holdings || []).map((h: any) => h.ticker)));
+      const wl = (watchlist || []).map((w: any) => w.symbol);
+      setWatchlistTickers(new Set(wl));
+    });
+  }, []);
+
+  const addToWatchlist = async (symbol: string) => {
+    setAddingToWatchlist(prev => new Set(prev).add(symbol));
+    try {
+      const res = await fetch("/api/markets/watchlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol, kind: "stock" }),
+      });
+      if (res.ok) {
+        setAddedToWatchlist(prev => new Set(prev).add(symbol));
+        setWatchlistTickers(prev => new Set(prev).add(symbol));
+      }
+    } finally {
+      setAddingToWatchlist(prev => { const n = new Set(prev); n.delete(symbol); return n; });
+    }
+  };
 
   const runScan = useCallback(async () => {
     setLoading(true);
@@ -193,8 +227,19 @@ export default function RecommendationsPage() {
                 </Link>
 
                 <span className={`px-2.5 py-0.5 rounded-full border text-xs font-bold ${CALL_COLORS[r.call]?.bg || ""} ${CALL_COLORS[r.call]?.text || ""} ${CALL_COLORS[r.call]?.border || ""}`}>
-                  {r.call}
+                  {r.call === "Hold" && !holdingTickers.has(r.ticker) ? "Neutral" : r.call}
                 </span>
+
+                {holdingTickers.has(r.ticker) && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 text-[10px] font-semibold">
+                    In Portfolio
+                  </span>
+                )}
+                {!holdingTickers.has(r.ticker) && watchlistTickers.has(r.ticker) && (
+                  <span className="px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 text-[10px] font-semibold">
+                    In Watchlist
+                  </span>
+                )}
 
                 {/* Score bar inline */}
                 <div className="flex items-center gap-2 min-w-[120px]">
@@ -242,10 +287,24 @@ export default function RecommendationsPage() {
                       </div>
                     )}
                   </div>
-                  <div className="flex items-center gap-3 pt-1">
+                  <div className="flex items-center gap-3 pt-1 flex-wrap">
                     <Link href={`/stock/${r.ticker}`} className="text-xs text-navy-600 dark:text-gold-400 hover:underline">
                       View full analysis →
                     </Link>
+
+                    {!watchlistTickers.has(r.ticker) && !holdingTickers.has(r.ticker) && (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); addToWatchlist(r.ticker); }}
+                        disabled={addingToWatchlist.has(r.ticker) || addedToWatchlist.has(r.ticker)}
+                        className="text-xs px-3 py-1 rounded-lg border border-navy-300 dark:border-navy-600 text-navy-700 dark:text-slate-300 hover:bg-navy-50 dark:hover:bg-navy-800 disabled:opacity-50 transition-colors"
+                      >
+                        {addedToWatchlist.has(r.ticker) ? "Added" : addingToWatchlist.has(r.ticker) ? "Adding…" : "+ Watchlist"}
+                      </button>
+                    )}
+
+                    {r.call === "Buy" && !holdingTickers.has(r.ticker) && (
+                      <span className="text-[11px] text-emerald-600 dark:text-emerald-400 italic">Consider adding to portfolio</span>
+                    )}
                   </div>
                 </div>
               )}

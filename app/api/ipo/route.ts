@@ -1,15 +1,22 @@
 import { NextResponse } from "next/server";
-import { addIPO, updateIPO, deleteIPO, getIPO, listIPOs, getIPODashboard, analyzeIPO } from "../../../lib/ipo-intelligence";
+import { addIPO, updateIPO, deleteIPO, getIPO, listIPOs, getIPODashboard, analyzeIPO, fetchLiveIPOs } from "../../../lib/ipo-intelligence";
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   const action = searchParams.get("action");
   const status = searchParams.get("status");
+  const live = searchParams.get("live");
 
   if (action === "dashboard") {
-    const dashboard = await getIPODashboard();
+    const includeLive = live !== "false"; // include live by default
+    const dashboard = await getIPODashboard(includeLive);
     return NextResponse.json(dashboard);
+  }
+
+  if (action === "live") {
+    const liveIPOs = await fetchLiveIPOs();
+    return NextResponse.json({ ipos: liveIPOs, count: liveIPOs.length });
   }
 
   if (action === "analyze" && id) {

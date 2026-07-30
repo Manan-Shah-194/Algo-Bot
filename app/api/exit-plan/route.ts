@@ -9,6 +9,7 @@ export async function GET(req: NextRequest) {
   const ticker = searchParams.get("ticker")?.toUpperCase().trim();
   const entryStr = searchParams.get("entry");
   const qtyStr = searchParams.get("qty");
+  const toleranceStr = searchParams.get("tolerance");
 
   if (!ticker) {
     return NextResponse.json({ error: "ticker param required" }, { status: 400 });
@@ -16,9 +17,10 @@ export async function GET(req: NextRequest) {
 
   const entry = entryStr ? Number(entryStr) : undefined;
   const qty = qtyStr ? Number(qtyStr) : undefined;
+  const tolerance = toleranceStr ? Number(toleranceStr) : 15;
 
   try {
-    const plan = await computeExitPlan(ticker, entry, qty);
+    const plan = await computeExitPlan(ticker, entry, qty, tolerance);
     return NextResponse.json(plan);
   } catch (e: any) {
     return NextResponse.json({ error: e.message || "Failed to compute exit plan" }, { status: 500 });

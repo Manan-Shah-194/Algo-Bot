@@ -1,6 +1,8 @@
 import { all, one, run } from "../db";
 import { ensureTables } from "../schema";
 import type { IPOEntry, IPOAnalysis, IPODashboard, IPOStatus } from "./types";
+import { fetchLiveIPOData, liveIPOToEntry } from "./scraper";
+import type { LiveIPO } from "./scraper";
 
 function parseEntry(row: any): IPOEntry {
   return { ...row };
@@ -65,13 +67,38 @@ export async function listIPOs(status?: IPOStatus): Promise<IPOEntry[]> {
   return (await all<any>("SELECT * FROM ipo_watchlist ORDER BY created_at DESC")).map(parseEntry);
 }
 
-export async function getIPODashboard(): Promise<IPODashboard> {
+/**
+ * Fetch live IPOs from web scrapers, converted to IPOEntry shape.
+ * Each live entry has a negative id and is_live: true.
+ */
+export async function fetchLiveIPOs(): Promise<(IPOEntry & { is_live: boolean })[]> {
+  try {
+    const liveData = await fetchLiveIPOData();
+    return liveData.map((l, i) => liveIPOToEntry(l, i));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Merge live IPOs with DB IPOs, deduplicating by company name (DB wins).
+ */
+function mergeIPOs(dbIPOs: IPOEntry[], liveIPOs: (IPOEntry & { is_live: boolean })[]): (IPOEntry & { is_live?: boolean })[] {
+  const dbNames = new Set(dbIPOs.map(i => i.company_name.toLowerCase().trim()));
+  const uniqueLive = liveIPOs.filter(l => !dbNames.has(l.company_name.toLowerCase().trim()));
+  return [...dbIPOs, ...uniqueLive];
+}
+
+export async function getIPODashboard(includeLive = true): Promise<IPODashboard & { live_count?: number }> {
   await ensureTables();
-  const allIPOs = await listIPOs();
+  const dbIPOs = await listIPOs();
+  const liveIPOs = includeLive ? await fetchLiveIPOs() : [];
+  const allIPOs = mergeIPOs(dbIPOs, liveIPOs) as (IPOEntry & { is_live?: boolean })[];
 
   const upcoming = allIPOs.filter(i => i.status === "upcoming");
   const open = allIPOs.filter(i => i.status === "open");
   const recentlyListed = allIPOs.filter(i => i.status === "listed").slice(0, 10);
+  const liveCount = liveIPOs.length;
 
   const listedWithGain = recentlyListed.filter(i => i.listing_price && i.price_band_high);
   const gains = listedWithGain.map(i => ((i.listing_price! - i.price_band_high!) / i.price_band_high!) * 100);
@@ -88,6 +115,7 @@ export async function getIPODashboard(): Promise<IPODashboard> {
     upcoming,
     open,
     recently_listed: recentlyListed,
+    live_count: liveCount,
     performance_stats: {
       total_listed_ytd: recentlyListed.length,
       avg_listing_gain: gains.length ? Math.round((gains.reduce((a, b) => a + b, 0) / gains.length) * 10) / 10 : 0,
@@ -142,4 +170,5 @@ export async function analyzeIPO(id: number): Promise<IPOAnalysis | null> {
   };
 }
 
+export { fetchLiveIPOs };
 export type { IPOEntry, IPOAnalysis, IPODashboard };
