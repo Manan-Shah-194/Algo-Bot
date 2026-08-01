@@ -68,9 +68,10 @@ manually.
 51. **Performance Analytics** — Metrics, calibration, diagnostics, factor analysis, confidence intervals
 52. **Exit Intelligence** — Unified exit plan + exit review per position with urgency grid
 53. **Telegram Notifications** — Push alerts on signal changes
-54. **~40 Technical Indicators** — SMA, EMA, RSI, MACD, ADX, ATR, Bollinger, ROC, OBV, S/R levels, volume analysis
-55. **Candlestick Charts** — TradingView lightweight-charts with range buttons
-56. **PWA Support** — Installable, offline-capable via manifest.json
+54. **Real-time Streaming** — WebSocket server with price feeds, alert broadcasts, auto-reconnect client hook, live P&L updates
+55. **~40 Technical Indicators** — SMA, EMA, RSI, MACD, ADX, ATR, Bollinger, ROC, OBV, S/R levels, volume analysis
+56. **Candlestick Charts** — TradingView lightweight-charts with range buttons + real-time candle updates
+57. **PWA Support** — Installable, offline-capable via manifest.json
 
 ## Tech Stack
 
@@ -81,10 +82,12 @@ manually.
 | Database | Turso (libSQL) | `@libsql/client`, server-external in next.config.js |
 | UI | React 18.3, Tailwind CSS 3.4 | Galaxy navy/gold theme, dark mode |
 | Charting | lightweight-charts 5.2.x | TradingView OSS, candlestick + line |
+| WebSocket | ws 8.21.x | Real-time price/alert streaming |
 | AI (primary) | Google Gemini 2.5 Flash | Sentiment, chat, analysis |
 | AI (fallback) | Groq / Llama 3.3 70B | Auto-fallback when Gemini fails |
 | RSS | rss-parser | News aggregation |
 | Testing | Vitest 4.x | 153+ tests |
+| TypeScript Runner | tsx 4.23.x | Custom server for WebSocket |
 | PWA | manifest.json | Installable, offline-capable |
 | Hosting | Vercel | Serverless, cron for snapshots |
 
@@ -205,6 +208,16 @@ manually.
 | `lib/types.ts` | Core domain types (Holding, Quote, Recommendation, FactorScore, Transaction, etc.) |
 | `lib/format.ts` | INR formatting utilities (`formatINR`, `signPrefix`, `CALL_COLORS`) |
 
+### Real-time Streaming (`lib/streaming/`)
+
+| File | Purpose |
+|------|---------|
+| `socket-server.ts` | WebSocket server (ws library): handles client connections, subscribe/unsubscribe, broadcasts price updates + alerts with cooldown system |
+| `server-instance.ts` | Singleton manager: `initStreamingServer()`, `getStreamingServer()` |
+| `price-feed.ts` | Price feed service: fetches quotes every 10s from `getProvider()`, broadcasts only if price changed ≥0.1% |
+| `alert-engine.ts` | Alert trigger evaluation: `evaluatePriceUpdate()`, `evaluateRecommendationChange()`, integrates with `evaluateAlertRules()`, handles priority + cooldown |
+| `index.ts` | Public API re-exports |
+
 ### Data Providers (`lib/data-providers/`)
 
 | File | Purpose |
@@ -280,6 +293,7 @@ manually.
 | `lib/alert-system/` | Unified alert engine: rules CRUD + event feed + smart alert generation. Own tables (`unified_alert_rules`, `unified_alert_events`) |
 | `lib/exit-intelligence/` | Unified exit analysis: exit plan + exit review merged |
 | `lib/research/hub.ts` | Research items CRUD: notes + documents unified. Own table (`research_items`) |
+| `lib/streaming/` | Real-time WebSocket server, price feeds, alert broadcasts, singleton management |
 
 ### Feature Modules
 
@@ -403,7 +417,13 @@ manually.
 | `unified_alert_events` | `lib/alert-system/index.ts` | Unified alert event feed |
 | `research_items` | `lib/research/hub.ts` | Unified research items (notes + documents) |
 
-## Components (16)
+## Hooks
+
+| Hook | Purpose |
+|------|---------|
+| `hooks/useStreamingSocket.ts` | React hook for WebSocket client: auto-connect/disconnect, subscribe/unsubscribe, exponential backoff reconnect (max 5), message callback |
+
+## Components (17)
 
 | Component | Purpose |
 |-----------|---------|
@@ -411,18 +431,19 @@ manually.
 | `AddHoldingForm.tsx` | Form with symbol autocomplete (800ms debounced), live recommendation preview |
 | `AnalysisProgress.tsx` | Floating progress bar during recommendation analysis |
 | `AllocationChart.tsx` | Donut chart SVG for portfolio allocation |
-| `AlertsBell.tsx` | Navbar bell icon with unread badge, dropdown feed, mark-all-read |
+| `AlertsBell.tsx` | Navbar bell icon with unread badge, dropdown feed (live + DB alerts), mark-all-read, WebSocket-powered |
 | `BuyIdeas.tsx` | Watchlist scanner — ranked Buy/Hold/Sell ideas list |
 | `ErrorBanner.tsx` | Reusable error message with optional retry button |
 | `EventsCalendar.tsx` | Upcoming earnings + dividend dates for holdings/watchlist |
 | `HoldingCard.tsx` | Expandable card: price, P&L, 5-factor grid, recommendation |
 | `PnlHistoryChart.tsx` | Portfolio P&L history chart with NIFTY benchmark toggle |
 | `PortfolioSummary.tsx` | 4-card grid: invested, current, P&L, signal counts |
-| `PriceChart.tsx` | Candlestick + line chart toggle (lightweight-charts) with range buttons |
+| `PriceChart.tsx` | Candlestick + line chart toggle (lightweight-charts) with range buttons + real-time candle updates via WebSocket |
 | `ScoreBar.tsx` | Reusable progress bar for scores |
 | `SearchBox.tsx` | Debounced stock search dropdown → `/stock/[symbol]` |
 | `Sparkline.tsx` | SVG sparkline for holding cards |
 | `TransactionSection.tsx` | Transaction table with BUY/SELL/DIVIDEND badges, add form, migration |
+| `LivePnL.tsx` | Portfolio P&L component with real-time price updates via WebSocket, flash animations on value changes |
 
 ### Chat Components (`components/chat/`, 14 files)
 
@@ -626,8 +647,9 @@ Test framework: [Vitest](https://vitest.dev/) 4.x (`npm test` / `npm run test:wa
 | `tests/exit-review.test.ts` | Exit review trend classification | 7 |
 | `tests/cache.test.ts` | In-memory TTL cache | 5 |
 | `tests/format.test.ts` | Formatting utilities | 7 |
+| `tests/phase23-streaming.test.ts` | WebSocket server, client message handling, broadcasts, cooldowns | 7 |
 
-**Total: 153+ tests, all passing.**
+**Total: 160+ tests, all passing.**
 
 ## Known Data Limitations
 
@@ -642,6 +664,33 @@ Test framework: [Vitest](https://vitest.dev/) 4.x (`npm test` / `npm run test:wa
 ---
 
 ## Changelog
+
+### 2026-08-02 — Real-time Streaming with WebSocket
+
+**Real-time Price & Alert Streaming** (`lib/streaming/`, `hooks/useStreamingSocket.ts`):
+- `StreamingServer` (socket-server.ts): WebSocket server with client connection lifecycle, subscribe/unsubscribe message handling, targeted price/alert broadcasts
+- `PriceFeedService` (price-feed.ts): Polls market data every 10s, broadcasts only if price changed ≥0.1%, batches tickers from active subscriptions
+- `AlertTriggerEngine` (alert-engine.ts): Evaluates price movements + recommendation changes, fires alerts with priority levels (critical/high/medium/low), 60s cooldown per alert type
+- `useStreamingSocket` React hook: Auto-connect on mount with exponential backoff reconnect (5 retries max), subscribe/unsubscribe methods, callback-based message handling
+- Custom server (server.ts): Next.js custom HTTP server + WebSocket init, runs via `npm run dev:server`
+
+**Component Enhancements**:
+- `AlertsBell.tsx`: Now uses WebSocket for real-time alerts (live + DB alerts merged), subscribes to holdings + watchlist tickers
+- `PriceChart.tsx`: Candles update in real-time (close/high/low) via price_update messages, no polling needed
+- `LivePnL.tsx` (new): Live portfolio P&L component with flash animations on value changes, connection status indicator
+
+**Testing**:
+- `tests/phase23-streaming.test.ts`: 7 tests covering subscribe/unsubscribe, targeted broadcast, cooldown enforcement, cleanup, malformed JSON, 100+ concurrent connections
+- Vitest with hoisted MockWebSocket/MockWSServer for WebSocket protocol testing
+
+**Dependencies**:
+- Added `ws` 8.21.x (runtime), `@types/ws` 8.18.x (dev), `tsx` 4.23.x (dev) to package.json
+- Updated vitest.config.ts to include streaming test suite
+
+**Files created**: `lib/streaming/{socket-server,server-instance,price-feed,alert-engine,index}.ts`, `hooks/useStreamingSocket.ts`, `app/portfolio-tracking/LivePnL.tsx`, `server.ts`, `tests/phase23-streaming.test.ts`
+**Files modified**: `components/AlertsBell.tsx`, `components/PriceChart.tsx`, `package.json`, `vitest.config.ts`
+
+---
 
 ### 2026-08-01 — Architecture documentation rewrite
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import {
   createChart,
   CandlestickSeries,
@@ -10,6 +10,7 @@ import {
   type ISeriesApi,
   type UTCTimestamp,
 } from "lightweight-charts";
+import { useStreamingSocket, type StreamMessage } from "@/hooks/useStreamingSocket";
 
 interface Candle {
   time: number;
@@ -66,6 +67,24 @@ export default function PriceChart({ symbol }: { symbol: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const dataRef = useRef<Candle[]>([]);
+
+  // Real-time price updates via WebSocket
+  const onStreamMessage = useCallback((msg: StreamMessage) => {
+    if (msg.type !== "price_update" || msg.ticker !== symbol) return;
+    const price = msg.price as number;
+    if (!candleRef.current || !areaRef.current || !dataRef.current.length) return;
+
+    const last = dataRef.current[dataRef.current.length - 1];
+    if (!last) return;
+
+    const updated = { ...last, close: price, high: Math.max(last.high, price), low: Math.min(last.low, price) };
+    dataRef.current[dataRef.current.length - 1] = updated;
+
+    candleRef.current.update({ ...updated, time: updated.time as UTCTimestamp });
+    areaRef.current.update({ time: updated.time as UTCTimestamp, value: price });
+  }, [symbol]);
+
+  useStreamingSocket({ tickers: [symbol], onMessage: onStreamMessage });
 
   // create chart once
   useEffect(() => {

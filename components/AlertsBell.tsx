@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
+import { useStreamingSocket, type StreamMessage } from "@/hooks/useStreamingSocket";
 
 interface Alert {
   id: number;
@@ -11,8 +12,19 @@ interface Alert {
   read: number;
 }
 
-function timeAgo(dateStr: string): string {
-  const mins = Math.floor((Date.now() - new Date(dateStr + "Z").getTime()) / 60000);
+interface LiveAlert {
+  id: string;
+  ticker: string;
+  title: string;
+  message: string;
+  priority: string;
+  timestamp: number;
+  read: boolean;
+}
+
+function timeAgo(dateStr: string | number): string {
+  const ms = typeof dateStr === "number" ? dateStr : new Date(dateStr + "Z").getTime();
+  const mins = Math.floor((Date.now() - ms) / 60000);
   if (mins < 1) return "just now";
   if (mins < 60) return `${mins}m ago`;
   const hrs = Math.floor(mins / 60);
@@ -21,25 +33,64 @@ function timeAgo(dateStr: string): string {
 }
 
 export default function AlertsBell() {
-  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [dbAlerts, setDbAlerts] = useState<Alert[]>([]);
+  const [liveAlerts, setLiveAlerts] = useState<LiveAlert[]>([]);
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
+  const [holdingTickers, setHoldingTickers] = useState<string[]>([]);
 
-  async function load() {
-    try {
-      const res = await fetch("/api/alerts");
-      if (!res.ok) return;
-      const data = await res.json();
-      setAlerts(data.alerts || []);
-      setUnread(data.unread || 0);
-    } catch {}
-  }
-
+  // Load holdings tickers for subscription
   useEffect(() => {
-    load();
-    const id = setInterval(load, 60_000);
-    return () => clearInterval(id);
+    (async () => {
+      try {
+        const [hRes, wRes] = await Promise.all([
+          fetch("/api/holdings"),
+          fetch("/api/markets/watchlist"),
+        ]);
+        const tickers = new Set<string>();
+        if (hRes.ok) {
+          const holdings = await hRes.json();
+          for (const h of holdings) tickers.add(h.ticker);
+        }
+        if (wRes.ok) {
+          const wl = await wRes.json();
+          for (const w of (wl.watchlist || wl)) tickers.add(w.ticker || w.symbol);
+        }
+        setHoldingTickers([...tickers]);
+      } catch {}
+    })();
+  }, []);
+
+  const onMessage = useCallback((msg: StreamMessage) => {
+    if (msg.type === "alert") {
+      const alert: LiveAlert = {
+        id: `live-${Date.now()}-${Math.random()}`,
+        ticker: (msg.ticker as string) || "",
+        title: (msg.title as string) || "",
+        message: (msg.message as string) || "",
+        priority: (msg.priority as string) || "low",
+        timestamp: (msg.timestamp as number) || Date.now(),
+        read: false,
+      };
+      setLiveAlerts((prev) => [alert, ...prev].slice(0, 50));
+      setUnread((u) => u + 1);
+    }
+  }, []);
+
+  useStreamingSocket({ tickers: holdingTickers, onMessage, enabled: holdingTickers.length > 0 });
+
+  // Initial load from DB
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch("/api/alerts");
+        if (!res.ok) return;
+        const data = await res.json();
+        setDbAlerts(data.alerts || []);
+        setUnread(data.unread || 0);
+      } catch {}
+    })();
   }, []);
 
   useEffect(() => {
@@ -57,8 +108,29 @@ export default function AlertsBell() {
       body: JSON.stringify({ all: true }),
     });
     setUnread(0);
-    setAlerts((prev) => prev.map((a) => ({ ...a, read: 1 })));
+    setDbAlerts((prev) => prev.map((a) => ({ ...a, read: 1 })));
+    setLiveAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
   }
+
+  // Merge live + DB alerts, sorted by time
+  const allAlerts = [
+    ...liveAlerts.map((a) => ({
+      id: a.id,
+      ticker: a.ticker,
+      message: a.title || a.message,
+      time: a.timestamp,
+      read: a.read,
+      isLive: true,
+    })),
+    ...dbAlerts.map((a) => ({
+      id: String(a.id),
+      ticker: a.ticker,
+      message: a.message,
+      time: new Date(a.created_at + "Z").getTime(),
+      read: !!a.read,
+      isLive: false,
+    })),
+  ].sort((a, b) => b.time - a.time).slice(0, 50);
 
   return (
     <div ref={boxRef} className="relative">
@@ -88,12 +160,12 @@ export default function AlertsBell() {
             )}
           </div>
           <div className="max-h-80 overflow-y-auto">
-            {alerts.length === 0 ? (
+            {allAlerts.length === 0 ? (
               <p className="px-3 py-6 text-sm text-slate-400 text-center">
                 No alerts yet. You&apos;ll see one here when a stock&apos;s Buy/Hold/Sell signal changes.
               </p>
             ) : (
-              alerts.map((a) => (
+              allAlerts.map((a) => (
                 <a
                   key={a.id}
                   href={`/stock/${encodeURIComponent(a.ticker)}`}
@@ -105,7 +177,7 @@ export default function AlertsBell() {
                     {!a.read && <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-gold-500 shrink-0" />}
                     <div className="min-w-0">
                       <p className="text-sm text-navy-950 dark:text-slate-200 leading-snug">{a.message}</p>
-                      <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">{timeAgo(a.created_at)}</p>
+                      <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">{timeAgo(a.time)}</p>
                     </div>
                   </div>
                 </a>

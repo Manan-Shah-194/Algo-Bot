@@ -1,0 +1,23 @@
+import { createServer } from "http";
+import next from "next";
+import { initStreamingServer } from "./lib/streaming/server-instance";
+import { getPriceFeedService } from "./lib/streaming/price-feed";
+
+const dev = process.env.NODE_ENV !== "production";
+const port = parseInt(process.env.PORT || "3000", 10);
+const app = next({ dev });
+const handle = app.getRequestHandler();
+
+app.prepare().then(() => {
+  const server = createServer((req, res) => handle(req, res));
+
+  initStreamingServer(server);
+
+  const feed = getPriceFeedService();
+  feed.start(10_000);
+  console.log("[streaming] Price feed started (10s interval)");
+
+  server.listen(port, () => {
+    console.log(`> Ready on http://localhost:${port}`);
+  });
+});

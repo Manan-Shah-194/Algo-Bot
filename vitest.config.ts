@@ -16,6 +16,7 @@ export default defineConfig({
       "tests/trade-plan.test.ts",
       "tests/exit-review.test.ts",
       "tests/fundamentals.test.ts",
+      "tests/phase23-streaming.test.ts",
     ],
   },
   resolve: {
