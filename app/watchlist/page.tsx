@@ -8,42 +8,34 @@ import ErrorBanner from "@/components/ErrorBanner";
 interface WatchlistItem {
   symbol: string;
   kind: "stock" | "crypto";
+  name?: string;
 }
 
-interface QuoteData {
-  ltp: number;
-  change_pct: number;
-  name: string;
-  day_high?: number;
-  day_low?: number;
-  week52_high?: number;
-  week52_low?: number;
+interface WatchlistStock {
+  symbol: string; name: string; price: number; change_pct: number;
+  recommendation: string; recommendation_score: number; category: string;
+  priority: string; opportunities: string[]; risks: string[];
+  reasons_to_buy: string[]; reasons_to_sell: string[]; reasons_to_monitor: string[];
+  sector: string; tags: string[]; folder_id: number | null; notes: string;
 }
 
-interface CryptoData {
-  ltp: number;
-  change_pct_24h: number;
-  name: string;
-  high_24h?: number;
-  low_24h?: number;
-  market_cap?: number;
-}
+interface WatchlistHealth { score: number; rating: string; diversification: number; quality_avg: number; opportunity_count: number; risk_count: number; insights: string[]; }
+interface WatchlistSummary { total: number; buy_rated: number; sell_rated: number; hold_rated: number; avg_score: number; health: WatchlistHealth; sector_breakdown: { sector: string; count: number; pct: number }[]; }
 
-type FilterMode = "all" | "stock" | "crypto";
+type FilterMode = "all" | "BUY" | "SELL" | "HOLD";
 
 export default function WatchlistPage() {
   const [items, setItems] = useState<WatchlistItem[]>([]);
-  const [prices, setPrices] = useState<Record<string, QuoteData | CryptoData>>({});
+  const [managerStocks, setManagerStocks] = useState<WatchlistStock[]>([]);
+  const [summary, setSummary] = useState<WatchlistSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [symbol, setSymbol] = useState("");
   const [kind, setKind] = useState<"stock" | "crypto">("stock");
   const [filter, setFilter] = useState<FilterMode>("all");
-  const [recs, setRecs] = useState<Record<string, { call: string; score: number; confidence: number }>>({});
-  const [recsLoading, setRecsLoading] = useState(false);
 
-  // add-form: search autocomplete + live rec preview
+  // Add form autocomplete
   const [searchResults, setSearchResults] = useState<{ symbol: string; yahoo: string; name: string; exchange: string }[]>([]);
   const [showSearchDrop, setShowSearchDrop] = useState(false);
   const [searchHighlight, setSearchHighlight] = useState(0);
@@ -54,53 +46,40 @@ export default function WatchlistPage() {
   const recDebounce = useRef<ReturnType<typeof setTimeout>>();
   const addFormRef = useRef<HTMLDivElement>(null);
 
+  // Manager detail panel
+  const [selected, setSelected] = useState<WatchlistStock | null>(null);
+
   const ADD_CALL_COLOR: Record<string, string> = {
     Buy:  "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400",
     Hold: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400",
     Sell: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400",
   };
 
-  const fetchList = useCallback(async () => {
+  const fetchAll = useCallback(async () => {
     try {
-      const res = await fetch("/api/markets/watchlist");
-      if (!res.ok) throw new Error(`Failed to load watchlist (${res.status})`);
-      const data = await res.json();
-      setItems(data);
+      setLoading(true);
+      // Fetch basic watchlist
+      const listRes = await fetch("/api/markets/watchlist");
+      const listData = listRes.ok ? await listRes.json() : [];
+      setItems(listData);
+
+      // Fetch manager analysis
+      const mgrRes = await fetch("/api/watchlist-manager");
+      const mgrData = mgrRes.ok ? await mgrRes.json() : {};
+      setManagerStocks(mgrData.stocks ?? []);
+      setSummary(mgrData.summary ?? null);
+
       setError(null);
-      setLoading(false);
-      return data as WatchlistItem[];
     } catch (e: any) {
       setError(e.message || "Failed to load watchlist");
+    } finally {
       setLoading(false);
-      return [] as WatchlistItem[];
     }
   }, []);
 
-  const fetchPrices = useCallback(async (list: WatchlistItem[]) => {
-    const results: Record<string, QuoteData | CryptoData> = {};
-    await Promise.allSettled(
-      list.map(async (item) => {
-        try {
-          const endpoint = item.kind === "crypto"
-            ? `/api/markets/crypto?sym=${encodeURIComponent(item.symbol)}`
-            : `/api/markets/quote?sym=${encodeURIComponent(item.symbol)}`;
-          const res = await fetch(endpoint);
-          if (res.ok) results[`${item.kind}:${item.symbol}`] = await res.json();
-        } catch {}
-      })
-    );
-    setPrices(results);
-  }, []);
+  useEffect(() => { fetchAll(); }, [fetchAll]);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    const list = await fetchList();
-    if (list.length) await fetchPrices(list);
-  }, [fetchList, fetchPrices]);
-
-  useEffect(() => { loadAll(); }, [loadAll]);
-
-  // close search dropdown on outside click
+  // Close search dropdown on outside click
   useEffect(() => {
     function onOut(e: MouseEvent) {
       if (addFormRef.current && !addFormRef.current.contains(e.target as Node)) setShowSearchDrop(false);
@@ -109,7 +88,7 @@ export default function WatchlistPage() {
     return () => document.removeEventListener("mousedown", onOut);
   }, []);
 
-  // symbol search debounce (stocks only)
+  // Symbol search debounce (stocks only)
   useEffect(() => {
     clearTimeout(searchDebounce.current);
     const q = symbol.trim();
@@ -129,7 +108,7 @@ export default function WatchlistPage() {
     return () => clearTimeout(searchDebounce.current);
   }, [symbol, kind]);
 
-  // live recommendation debounce
+  // Live recommendation debounce
   useEffect(() => {
     clearTimeout(recDebounce.current);
     const t = symbol.trim().toUpperCase();
@@ -152,32 +131,6 @@ export default function WatchlistPage() {
       .catch(() => {})
       .finally(() => setAddRecLoading(false));
   }, [addRecTicker]);
-
-  useEffect(() => {
-    const id = setInterval(async () => {
-      if (!items.length) return;
-      await fetchPrices(items);
-    }, 120_000);
-    return () => clearInterval(id);
-  }, [items, fetchPrices]);
-
-  async function fetchRecs() {
-    setRecsLoading(true);
-    try {
-      const res = await fetch("/api/recommend?universe=watchlist");
-      if (!res.ok) return;
-      const data = await res.json();
-      const arr = Array.isArray(data) ? data : [];
-      const map: Record<string, { call: string; score: number; confidence: number }> = {};
-      for (const r of arr) {
-        if (r.ticker && r.call) {
-          map[r.ticker] = { call: r.call, score: r.combined_score ?? 0, confidence: r.confidence ?? 0 };
-        }
-      }
-      setRecs(map);
-    } catch {}
-    setRecsLoading(false);
-  }
 
   function pickSearchResult(r: { symbol: string; exchange: string }) {
     setSymbol(r.symbol);
@@ -207,63 +160,55 @@ export default function WatchlistPage() {
       });
       if (!res.ok) throw new Error(`Failed to add ${sym} (${res.status})`);
       setSymbol(""); setAddRec(null); setAddRecTicker("");
-      const list = await fetchList();
-      await fetchPrices(list);
+      await fetchAll();
     } catch (e: any) {
       setError(e.message || "Failed to add to watchlist");
     }
     setAdding(false);
   }
 
-  async function handleRemove(item: WatchlistItem) {
-    if (!confirm(`Remove ${item.symbol} from watchlist?`)) return;
+  async function handleRemove(symbol: string) {
+    if (!confirm(`Remove ${symbol} from watchlist?`)) return;
     try {
       const res = await fetch("/api/markets/watchlist", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ symbol: item.symbol, kind: item.kind }),
+        body: JSON.stringify({ symbol, kind: "stock" }),
       });
-      if (!res.ok) throw new Error(`Failed to remove ${item.symbol} (${res.status})`);
-      const list = await fetchList();
-      await fetchPrices(list);
+      if (!res.ok) throw new Error(`Failed to remove ${symbol} (${res.status})`);
+      await fetchAll();
+      if (selected?.symbol === symbol) setSelected(null);
     } catch (e: any) {
       setError(e.message || "Failed to remove from watchlist");
     }
   }
 
-  const filtered = filter === "all" ? items : items.filter((i) => i.kind === filter);
-  const stocks = filtered.filter((i) => i.kind === "stock");
-  const crypto = filtered.filter((i) => i.kind === "crypto");
-  const stockCount = items.filter((i) => i.kind === "stock").length;
-  const cryptoCount = items.filter((i) => i.kind === "crypto").length;
+  const filtered = filter === "all" ? managerStocks : managerStocks.filter(s => s.recommendation === filter);
 
   return (
-    <main className="max-w-5xl mx-auto px-4 py-8 font-sans">
-      <div className="flex items-center justify-between mb-8">
-        <h1 className="text-2xl font-bold text-navy-950 dark:text-slate-100">Watchlist</h1>
-        <button onClick={fetchRecs} disabled={recsLoading}
-          className="px-4 py-2 bg-navy-800 text-white rounded-lg hover:bg-navy-700 transition-colors text-sm font-medium disabled:opacity-50">
-          {recsLoading ? "Analysing…" : "Analyse All"}
-        </button>
+    <main className="max-w-7xl mx-auto px-4 py-8">
+      <div className="mb-8">
+        <h1 className="text-3xl font-bold text-navy-950 dark:text-white mb-2">Watchlist Manager</h1>
+        <p className="text-sm text-slate-400">Add stocks, track recommendations, health scores, and AI analysis.</p>
       </div>
 
-      {error && <div className="mb-6"><ErrorBanner message={error} onRetry={loadAll} /></div>}
+      {error && <div className="mb-6"><ErrorBanner message={error} onRetry={fetchAll} /></div>}
 
+      {/* Add Form */}
       <form
         onSubmit={handleAdd}
-        className="flex flex-col gap-3 mb-8 p-4 bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 shadow-card"
+        className="mb-8 p-4 bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 shadow-card"
       >
         <div className="flex items-end gap-3 flex-wrap" ref={addFormRef}>
           <div className="flex flex-col gap-1 relative">
             <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Symbol</label>
             <input
-              placeholder="e.g. RELIANCE or BTC"
+              placeholder="e.g. RELIANCE"
               value={symbol}
               onChange={(e) => setSymbol(e.target.value.toUpperCase())}
               onKeyDown={onSymbolKeyDown}
               onFocus={() => searchResults.length > 0 && setShowSearchDrop(true)}
               autoComplete="off"
-              required
               className="px-3 py-2 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-lg w-44 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500"
             />
             {showSearchDrop && searchResults.length > 0 && (
@@ -283,14 +228,6 @@ export default function WatchlistPage() {
               </div>
             )}
           </div>
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Type</label>
-            <select value={kind} onChange={(e) => setKind(e.target.value as "stock" | "crypto")}
-              className="px-3 py-2 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-navy-500">
-              <option value="stock">Stock</option>
-              <option value="crypto">Crypto</option>
-            </select>
-          </div>
           <button type="submit" disabled={adding}
             className="px-5 py-2 bg-navy-800 text-white rounded-lg hover:bg-navy-700 transition-colors text-sm font-medium disabled:opacity-50">
             {adding ? "Adding…" : "+ Add"}
@@ -299,7 +236,7 @@ export default function WatchlistPage() {
 
         {/* Live recommendation preview */}
         {(addRecLoading || addRec) && (
-          <div className="flex items-start gap-3 px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-navy-800 border border-slate-200 dark:border-navy-600">
+          <div className="mt-3 flex items-start gap-3 px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-navy-800 border border-slate-200 dark:border-navy-600">
             {addRecLoading ? (
               <span className="text-xs text-slate-400 animate-pulse">Fetching recommendation for {addRecTicker}…</span>
             ) : addRec ? (
@@ -322,138 +259,150 @@ export default function WatchlistPage() {
         )}
       </form>
 
-      {/* Filter tabs */}
-      {items.length > 0 && (
-        <div className="flex items-center gap-2 mb-6">
-          <span className="text-xs text-slate-400 dark:text-slate-500 uppercase tracking-wide">Filter:</span>
-          {([
-            { key: "all" as FilterMode, label: `All (${items.length})` },
-            { key: "stock" as FilterMode, label: `Stocks (${stockCount})` },
-            { key: "crypto" as FilterMode, label: `Crypto (${cryptoCount})` },
-          ]).map((opt) => (
-            <button
-              key={opt.key}
-              onClick={() => setFilter(opt.key)}
-              className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-                filter === opt.key
-                  ? "bg-navy-800 text-white"
-                  : "bg-slate-100 dark:bg-navy-800 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-navy-700"
-              }`}
-            >
-              {opt.label}
+      {/* Summary Stats */}
+      {summary && (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+            <div className="bg-white dark:bg-navy-800 rounded-xl p-4 border border-slate-200 dark:border-navy-700">
+              <div className="text-2xl font-bold text-navy-950 dark:text-white">{summary.total}</div>
+              <div className="text-xs text-slate-400">Total Stocks</div>
+            </div>
+            <div className="bg-white dark:bg-navy-800 rounded-xl p-4 border border-slate-200 dark:border-navy-700">
+              <div className="text-2xl font-bold text-green-400">{summary.buy_rated}</div>
+              <div className="text-xs text-slate-400">Buy Rated</div>
+            </div>
+            <div className="bg-white dark:bg-navy-800 rounded-xl p-4 border border-slate-200 dark:border-navy-700">
+              <div className="text-2xl font-bold text-red-400">{summary.sell_rated}</div>
+              <div className="text-xs text-slate-400">Sell Rated</div>
+            </div>
+            <div className="bg-white dark:bg-navy-800 rounded-xl p-4 border border-slate-200 dark:border-navy-700">
+              <div className="text-2xl font-bold text-gold-500">{summary.avg_score}</div>
+              <div className="text-xs text-slate-400">Avg Score</div>
+            </div>
+            <div className="bg-white dark:bg-navy-800 rounded-xl p-4 border border-slate-200 dark:border-navy-700">
+              <div className={`text-2xl font-bold ${summary.health.score >= 60 ? "text-green-400" : summary.health.score >= 40 ? "text-yellow-400" : "text-red-400"}`}>{summary.health.score}</div>
+              <div className="text-xs text-slate-400">Health Score</div>
+            </div>
+          </div>
+
+          {summary.health.insights.length > 0 && (
+            <div className="mb-6 bg-gold-500/10 border border-gold-500/20 rounded-xl p-4">
+              <div className="text-xs font-semibold text-gold-500 mb-2">AI Insights</div>
+              {summary.health.insights.map((ins, i) => <div key={i} className="text-sm text-slate-300">- {ins}</div>)}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Filter Buttons */}
+      {managerStocks.length > 0 && (
+        <div className="flex gap-2 mb-6">
+          {(["all", "BUY", "SELL", "HOLD"] as const).map(f => (
+            <button key={f} onClick={() => setFilter(f)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium ${filter === f ? "bg-gold-500 text-navy-950" : "bg-navy-800 text-slate-300 hover:bg-navy-700"}`}>
+              {f === "all" ? "All" : f} {f !== "all" && `(${managerStocks.filter(s => s.recommendation === f).length})`}
             </button>
           ))}
         </div>
       )}
 
+      {/* Watchlist with Detail Panel */}
       {loading ? (
-        <div className="space-y-3">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="bg-white dark:bg-navy-900 rounded-xl p-4 border border-slate-200 dark:border-navy-700 shadow-card animate-pulse">
-              <div className="h-5 w-28 bg-slate-200 dark:bg-navy-700 rounded mb-2" />
-              <div className="h-4 w-48 bg-slate-100 dark:bg-navy-800 rounded" />
-            </div>
-          ))}
-        </div>
-      ) : items.length === 0 && !error ? (
-        <div className="text-center py-16 text-slate-400">
-          <p className="text-lg">No symbols in your watchlist</p>
-        </div>
+        <div className="text-center py-8 text-slate-400">Loading watchlist…</div>
+      ) : managerStocks.length === 0 ? (
+        <div className="text-center py-12 text-slate-400">No stocks in your watchlist. Add one above to get started.</div>
       ) : (
-        <div className="space-y-8">
-          {stocks.length > 0 && (
-            <WatchlistSection title="Stocks" items={stocks} prices={prices} recs={recs} onRemove={handleRemove} />
-          )}
-          {crypto.length > 0 && (
-            <WatchlistSection title="Crypto" items={crypto} prices={prices} recs={recs} onRemove={handleRemove} />
-          )}
-          {filtered.length === 0 && (
-            <div className="text-center py-12 text-slate-400">No items match this filter.</div>
-          )}
+        <div className="grid md:grid-cols-3 gap-6">
+          <div className="md:col-span-2 space-y-2">
+            {filtered.map(stock => (
+              <button key={stock.symbol} onClick={() => setSelected(stock)}
+                className={`w-full text-left p-4 rounded-xl border transition-all ${selected?.symbol === stock.symbol ? "bg-gold-500/10 border-gold-500/30" : "bg-white dark:bg-navy-800 border-slate-200 dark:border-navy-700 hover:border-gold-500/20"}`}>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div>
+                      <div className="font-medium text-navy-950 dark:text-white text-sm">{stock.symbol}</div>
+                      <div className="text-[10px] text-slate-400">{stock.name}</div>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-sm font-medium text-navy-950 dark:text-white">{formatINR(stock.price)}</div>
+                    <div className={`text-xs ${stock.change_pct >= 0 ? "text-green-400" : "text-red-400"}`}>{stock.change_pct >= 0 ? "+" : ""}{stock.change_pct.toFixed(2)}%</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 mt-2 flex-wrap">
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded ${stock.recommendation === "BUY" ? "bg-green-500/20 text-green-400" : stock.recommendation === "SELL" ? "bg-red-500/20 text-red-400" : "bg-yellow-500/20 text-yellow-400"}`}>{stock.recommendation}</span>
+                  <span className="text-[10px] text-slate-500">Score: {stock.recommendation_score}</span>
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded ${stock.priority === "high" ? "bg-red-500/10 text-red-400" : stock.priority === "medium" ? "bg-gold-500/10 text-gold-500" : "bg-navy-700 text-slate-400"}`}>{stock.priority}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <div>
+            {selected ? (
+              <div className="bg-white dark:bg-navy-800 rounded-xl border border-slate-200 dark:border-navy-700 p-5 sticky top-20 space-y-4">
+                <div>
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <h3 className="font-bold text-navy-950 dark:text-white">{selected.symbol}</h3>
+                      <p className="text-xs text-slate-400">{selected.name} — {selected.sector}</p>
+                    </div>
+                    <button onClick={() => handleRemove(selected.symbol)}
+                      className="text-xs text-red-500 hover:text-red-400 font-medium">
+                      Remove
+                    </button>
+                  </div>
+                </div>
+                {selected.opportunities.length > 0 && (
+                  <div>
+                    <div className="text-xs font-semibold text-green-400 mb-1">Opportunities</div>
+                    {selected.opportunities.map((o, i) => <div key={i} className="text-xs text-slate-300">+ {o}</div>)}
+                  </div>
+                )}
+                {selected.risks.length > 0 && (
+                  <div>
+                    <div className="text-xs font-semibold text-red-400 mb-1">Risks</div>
+                    {selected.risks.map((r, i) => <div key={i} className="text-xs text-slate-300">- {r}</div>)}
+                  </div>
+                )}
+                {selected.reasons_to_buy.length > 0 && (
+                  <div>
+                    <div className="text-xs font-semibold text-gold-500 mb-1">Reasons to Buy</div>
+                    {selected.reasons_to_buy.map((r, i) => <div key={i} className="text-xs text-slate-300">{r}</div>)}
+                  </div>
+                )}
+                {selected.reasons_to_monitor.length > 0 && (
+                  <div>
+                    <div className="text-xs font-semibold text-slate-400 mb-1">Monitor</div>
+                    {selected.reasons_to_monitor.map((r, i) => <div key={i} className="text-xs text-slate-300">{r}</div>)}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="bg-white dark:bg-navy-800 rounded-xl border border-slate-200 dark:border-navy-700 p-8 text-center text-slate-400 text-sm">
+                Select a stock to see AI analysis
+              </div>
+            )}
+
+            {summary && summary.sector_breakdown.length > 0 && (
+              <div className="mt-4 bg-white dark:bg-navy-800 rounded-xl border border-slate-200 dark:border-navy-700 p-4">
+                <div className="text-xs font-semibold text-slate-400 mb-2">Sector Exposure</div>
+                {summary.sector_breakdown.slice(0, 6).map(s => (
+                  <div key={s.sector} className="flex items-center justify-between mb-1">
+                    <span className="text-xs text-slate-300">{s.sector}</span>
+                    <div className="flex items-center gap-2">
+                      <div className="w-20 h-1.5 bg-navy-700 rounded-full overflow-hidden">
+                        <div className="h-full bg-gold-500 rounded-full" style={{ width: `${s.pct}%` }} />
+                      </div>
+                      <span className="text-[10px] text-slate-500">{s.pct}%</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </main>
-  );
-}
-
-function WatchlistSection({
-  title,
-  items,
-  prices,
-  recs,
-  onRemove,
-}: {
-  title: string;
-  items: WatchlistItem[];
-  prices: Record<string, QuoteData | CryptoData>;
-  recs: Record<string, { call: string; score: number; confidence: number }>;
-  onRemove: (item: WatchlistItem) => void;
-}) {
-  return (
-    <div>
-      <h2 className="text-sm font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wide mb-3">{title}</h2>
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {items.map((item) => {
-          const key = `${item.kind}:${item.symbol}`;
-          const data = prices[key];
-          const price = data ? data.ltp : null;
-          const changePct = data
-            ? "change_pct" in data ? data.change_pct : (data as CryptoData).change_pct_24h
-            : null;
-          const rec = recs[item.symbol];
-
-          return (
-            <div
-              key={key}
-              className="bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 shadow-card p-4 flex items-center justify-between"
-            >
-              <div>
-                <div className="flex items-center gap-2">
-                  {item.kind === "stock" ? (
-                    <Link
-                      href={`/stock/${encodeURIComponent(item.symbol)}`}
-                      className="font-bold text-navy-950 dark:text-slate-100 hover:text-navy-600 dark:hover:text-gold-400"
-                    >
-                      {item.symbol}
-                    </Link>
-                  ) : (
-                    <div className="font-bold text-navy-950 dark:text-slate-100">{item.symbol}</div>
-                  )}
-                  {rec && (
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${CALL_COLORS[rec.call]?.bg || ""} ${CALL_COLORS[rec.call]?.text || ""} ${CALL_COLORS[rec.call]?.border || ""}`}>
-                      {rec.call} {rec.score}
-                    </span>
-                  )}
-                </div>
-                {price !== null ? (
-                  <div className="flex items-baseline gap-2 mt-1 flex-wrap">
-                    <span className="text-sm font-semibold dark:text-slate-200">{formatINR(price, 2)}</span>
-                    {changePct !== null && (
-                      <span className={`text-xs font-medium ${changePct >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-500 dark:text-red-400"}`}>
-                        {signPrefix(changePct)}{changePct.toFixed(2)}%
-                      </span>
-                    )}
-                    {item.kind === "stock" && data && "week52_high" in data && data.week52_high && price >= data.week52_high * 0.95 && (
-                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400">▲ 52W high</span>
-                    )}
-                    {item.kind === "stock" && data && "week52_low" in data && data.week52_low && price <= data.week52_low * 1.05 && (
-                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-50 dark:bg-red-900/20 text-red-500 dark:text-red-400">▼ 52W low</span>
-                    )}
-                  </div>
-                ) : (
-                  <div className="text-xs text-slate-300 dark:text-slate-600 mt-1">—</div>
-                )}
-              </div>
-              <button
-                onClick={() => onRemove(item)}
-                className="text-xs text-slate-400 hover:text-red-500 transition-colors ml-2"
-              >
-                Remove
-              </button>
-            </div>
-          );
-        })}
-      </div>
-    </div>
   );
 }

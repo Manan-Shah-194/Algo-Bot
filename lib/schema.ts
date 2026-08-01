@@ -221,6 +221,15 @@ export function ensureTables(): Promise<void> {
           created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )`,
       },
+      {
+        sql: `CREATE TABLE IF NOT EXISTS ai_conversations (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL DEFAULT 'New Conversation',
+          messages TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )`,
+      },
     ]).then(() => undefined);
     ensured.catch(() => { ensured = null; });
   }
