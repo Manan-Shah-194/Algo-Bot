@@ -19,6 +19,11 @@ const SECTOR_SENSITIVITIES: Record<string, Record<string, number>> = {
   it_rally:             { Banking: 0.05, Finance: 0.05, IT: 1.0, FMCG: 0.0, Pharma: 0.05, Auto: 0.05, Metal: 0.0, Energy: 0.0, Infra: 0.0, Consumer: 0.05, Defence: 0.1, Industrial: 0.1 },
   rate_hike:            { Banking: -0.4, Finance: -0.5, IT: -0.1, FMCG: -0.2, Pharma: -0.1, Auto: -0.5, Metal: -0.3, Energy: -0.2, Infra: -0.6, Consumer: -0.3, Defence: -0.1, Industrial: -0.3 },
   recession:            { Banking: -0.8, Finance: -0.7, IT: -0.5, FMCG: -0.2, Pharma: -0.1, Auto: -0.9, Metal: -1.0, Energy: -0.6, Infra: -0.8, Consumer: -0.5, Defence: -0.2, Industrial: -0.7 },
+  "2008_crisis":        { Banking: 1.3, Finance: 1.2, IT: 0.9, FMCG: 0.5, Pharma: 0.4, Auto: 1.1, Metal: 1.5, Energy: 1.0, Infra: 1.3, Consumer: 0.8, Defence: 0.5, Industrial: 1.1 },
+  covid_crash:          { Banking: 1.2, Finance: 1.0, IT: 0.7, FMCG: 0.4, Pharma: -0.2, Auto: 1.3, Metal: 1.1, Energy: 1.0, Infra: 1.0, Consumer: 0.9, Defence: 0.3, Industrial: 0.8 },
+  rising_rates:         { Banking: -0.6, Finance: -0.7, IT: -0.2, FMCG: -0.3, Pharma: -0.1, Auto: -0.6, Metal: -0.4, Energy: -0.3, Infra: -0.8, Consumer: -0.4, Defence: -0.1, Industrial: -0.4 },
+  geopolitical:         { Banking: -0.5, Finance: -0.4, IT: -0.3, FMCG: -0.2, Pharma: -0.1, Auto: -0.6, Metal: -0.3, Energy: -0.7, Infra: -0.5, Consumer: -0.3, Defence: 0.3, Industrial: -0.4 },
+  prolonged_recession:  { Banking: -0.7, Finance: -0.6, IT: -0.4, FMCG: -0.15, Pharma: -0.1, Auto: -0.8, Metal: -0.9, Energy: -0.5, Infra: -0.7, Consumer: -0.4, Defence: -0.15, Industrial: -0.6 },
 };
 
 export async function runSimulation(

@@ -69,9 +69,17 @@ manually.
 52. **Exit Intelligence** — Unified exit plan + exit review per position with urgency grid
 53. **Telegram Notifications** — Push alerts on signal changes
 54. **Real-time Streaming** — WebSocket server with price feeds, alert broadcasts, auto-reconnect client hook, live P&L updates
-55. **~40 Technical Indicators** — SMA, EMA, RSI, MACD, ADX, ATR, Bollinger, ROC, OBV, S/R levels, volume analysis
-56. **Candlestick Charts** — TradingView lightweight-charts with range buttons + real-time candle updates
-57. **PWA Support** — Installable, offline-capable via manifest.json
+55. **Advanced Risk Management** — VaR/CVaR, Sharpe/Sortino/Calmar ratios, Kelly Criterion position sizing, drawdown recovery projections, 13 stress scenarios
+56. **Tax Compliance (India)** — Capital gains (LTCG/STCG with FIFO), CII adjustment, ITR Schedule 112A CSV export, dividend income consolidation, tax-loss harvesting with wash-sale detection
+57. **Statistical Forecasting** — Volatility-calibrated confidence cones (68%/95%), directional accuracy from rec_history, Z-score anomaly detection (pump/dump/volume spike/volatility spike/gaps)
+58. **Behavioral Engine** — Trade logging with pattern detection (6 patterns), 4-axis behavior scoring, AI coaching insights, pre-trade behavioral checks, trade rules enforcement, peer comparison (simulated cohorts), leaderboard, diary sentiment analysis (Gemini), lesson extraction, monthly lesson reports, risk guards (stop-loss/position sizing suggestions)
+59. **Chart Pattern Detection** — Head & Shoulders, Cup & Handle, Double Top/Bottom, Ascending/Descending Triangles, Flags/Pennants, Wedges with confidence scoring, target/stop-loss prices, backtesting
+60. **Ichimoku Cloud** — 5-line indicator (Tenkan/Kijun/Senkou A&B/Chikou), cloud interpretation, Golden/Death Cross signals, dynamic S/R levels
+61. **Elliott Wave Analysis** — 5-wave impulse + ABC corrective detection, Fibonacci retracement levels, wave projections, ratio analysis
+62. **Volume Profile** — Price-volume histogram, POC (Point of Control), Value Area (70%), volume node detection (support/resistance/gap-fill), horizontal volume clustering
+63. **~40 Technical Indicators** — SMA, EMA, RSI, MACD, ADX, ATR, Bollinger, ROC, OBV, S/R levels, volume analysis
+64. **Candlestick Charts** — TradingView lightweight-charts with range buttons + real-time candle updates
+65. **PWA Support** — Installable, offline-capable via manifest.json
 
 ## Tech Stack
 
@@ -106,7 +114,7 @@ manually.
 | ipowatch.in | IPO data fallback, SME/Mainboard classification | Web scraping |
 | Turso/libSQL | Application database | `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` |
 
-## Pages (40 pages)
+## Pages (42 pages)
 
 ### Consolidated Pages (unified from multiple features)
 
@@ -133,6 +141,7 @@ manually.
 
 | Route | Name | Module | Description |
 |-------|------|--------|-------------|
+| `/risk-management` | Risk Management | `lib/risk/` | 4-tab dashboard: VaR/CVaR/Sharpe/Sortino/Calmar metrics, Kelly Criterion position sizing, drawdown recovery projector, 13 stress scenarios |
 | `/rebalance` | Portfolio Rebalancing | `lib/rebalancing/` | Rebalancing optimizer |
 | `/forecast` | Monte Carlo Forecasting | `lib/forecast/` | Price forecasting via simulation |
 | `/risk-simulator` | Risk Simulation | `lib/risk-simulator/` | 8 preset stress scenarios, per-holding impact |
@@ -159,6 +168,8 @@ manually.
 | `/ipo` | IPO Intelligence | `lib/ipo-intelligence/` | SME/Mainboard tabs, live GMP from investorgain.com/ipowatch.in |
 | `/reports` | Report Generator | `lib/report-generator/` | 8 report types with section rendering |
 | `/strategy-builder` | Strategy Builder | `lib/strategy-builder/` | Visual rule builder, save, run, results |
+| `/compliance` | Tax Compliance | `lib/compliance/` | Capital gains, ITR 112A CSV, dividend income, tax-loss harvesting |
+| `/behavioral-insights` | Behavioral Insights | `lib/behavioral/`, `lib/social/` | Behavior score, monthly report, peer percentile, coaching, leaderboard, lessons |
 
 ### Stock Detail
 
@@ -294,6 +305,13 @@ manually.
 | `lib/exit-intelligence/` | Unified exit analysis: exit plan + exit review merged |
 | `lib/research/hub.ts` | Research items CRUD: notes + documents unified. Own table (`research_items`) |
 | `lib/streaming/` | Real-time WebSocket server, price feeds, alert broadcasts, singleton management |
+| `lib/risk/` | Advanced risk metrics (VaR/CVaR/Sharpe/Sortino/Calmar), position sizing (Kelly), drawdown recovery projections |
+| `lib/compliance/` | India tax compliance: capital gains (FIFO), CII adjustment, ITR 112A CSV, dividend reports, tax-loss harvesting |
+| `lib/forecasting/` | Statistical forecasting: volatility cones (±1σ/±2σ), directional accuracy from rec_history, Z-score anomaly detection |
+| `lib/behavioral/` | Full behavioral engine: trade tracking, pattern detection, coaching, diary analysis, behavior guards, trade rules |
+| `lib/social/` | Peer comparison: simulated cohort benchmarks, leaderboard, percentile rankings |
+| `lib/patterns/` | Chart pattern detection, Elliott Waves, volume profile, pattern backtesting |
+| `lib/indicators/` | Technical indicators including Ichimoku Cloud |
 
 ### Feature Modules
 
@@ -449,7 +467,7 @@ manually.
 
 ChatHeader, ChatWindow, ChatInput, ChatMessage, MessageActions, SuggestedPrompts, TypingIndicator, ChatSidebar, StockCard, ComparisonCard, RecommendationCard, OpportunityCard, TradePlanCard, PortfolioCard.
 
-## API Routes (53)
+## API Routes (56)
 
 ### Market Data
 
@@ -503,7 +521,12 @@ ChatHeader, ChatWindow, ChatInput, ChatMessage, MessageActions, SuggestedPrompts
 | `/api/forecast` | GET | Monte Carlo forecasting |
 | `/api/economic` | GET | Economic indicators (Alpha Vantage) |
 | `/api/short-selling` | GET | Short selling scanner |
+| `/api/risk-management` | GET | Advanced risk metrics, position sizing, drawdown recovery, stress testing (tab-based) |
+| `/api/compliance` | GET | Capital gains, ITR 112A CSV, dividend income, tax-loss harvesting (tab-based, ?fy= for FY) |
+| `/api/forecasting` | GET | Volatility cones, directional accuracy, anomaly detection, combined forecast (tab-based, ?ticker= required) |
 | `/api/rebalance` | GET | Portfolio rebalancing |
+| `/api/behavioral` | GET/POST | Behavioral engine: scores, coaching, peer stats, leaderboard, pre-trade checks, trade rules, lessons |
+| `/api/patterns` | GET | Chart patterns, Ichimoku, Elliott Waves, volume profile, backtesting (tab-based, ?ticker= required) |
 
 ### AI & Chat
 
@@ -664,6 +687,189 @@ Test framework: [Vitest](https://vitest.dev/) 4.x (`npm test` / `npm run test:wa
 ---
 
 ## Changelog
+
+### 2026-08-02 — Chart Patterns & Technical Analysis
+
+**Pattern Detector** (`lib/patterns/pattern-detector.ts`):
+- `detectPatterns(ticker)` — Scans 180-day OHLCV for 7 pattern types: Head & Shoulders, Cup & Handle, Double Top/Bottom, Ascending/Descending Triangles, Bull/Bear Flags, Rising/Falling Wedges
+- Each pattern returns confidence %, target price, stop loss, breakout price, formation date, days in formation
+- Uses local extrema detection with configurable window for swing point identification
+
+**Ichimoku Cloud** (`lib/indicators/ichimoku.ts`):
+- `calculateIchimoku()` — 5 lines: Tenkan (9), Kijun (26), Senkou A/B (cloud), Chikou (26-back)
+- `interpretCloud()` — Cloud color, price position, strength assessment
+- `generateSignals()` — Golden/Death Cross, cloud breakout, Chikou confirmation
+- `getSupportResistance()` — Major + dynamic S/R from cloud edges
+
+**Elliott Waves** (`lib/patterns/elliott-waves.ts`):
+- `detectElliottWaves()` — 5-wave impulse (with rule validation: W3 not shortest, W4 no overlap) + ABC corrective
+- `getFibonacciLevels()` — 8 key levels (23.6% to 261.8%)
+- `waveProjection()` — Target price based on current wave position + Fibonacci extensions
+- `waveStats()` — Wave ratio analysis (W3/W1, W5/W1, retracement depths)
+
+**Volume Profile** (`lib/patterns/volume-profile.ts`):
+- `calculateVolumeProfile()` — Price-binned volume histogram from OHLCV
+- `identifyPOC()` — Point of Control (highest volume price level)
+- `identifyValueArea()` — 70% volume range (Value Area High/Low)
+- `detectVolumeNodes()` — Support/resistance/gap-fill nodes by volume concentration
+- `horizontalVolume()` — Volume clusters (breakout/reversal/consolidation zones)
+
+**Pattern Backtester** (`lib/patterns/pattern-backtest.ts`):
+- `backTestPattern()` — Scans historical data for pattern instances, tracks target hit rate, avg move, avg days
+- `riskRewardAnalysis()` — Avg win/loss, R:R ratio, expectancy
+- `accuracyByMarketCondition()` — Estimated accuracy in bull/bear/ranging markets
+
+**UI**: `ChartPatterns.tsx` component on stock detail page — 4 tabs (Patterns, Ichimoku, Elliott, Volume Profile)
+**API**: `/api/patterns` — GET with 9 tab options including `all` for combined data
+**DB tables**: `detected_patterns`, `elliott_waves`, `pattern_backtest_results`
+
+**Files created**: `lib/patterns/{pattern-detector,elliott-waves,volume-profile,pattern-backtest,index}.ts`, `lib/indicators/ichimoku.ts`, `app/stock/[symbol]/ChartPatterns.tsx`, `app/api/patterns/route.ts`
+**Files modified**: `app/stock/[symbol]/page.tsx`, `lib/schema.ts`, `architecture.md`
+
+---
+
+### 2026-08-02 — Behavioral Engine
+
+**Behavior Tracker** (`lib/behavioral/behavior-tracker.ts`):
+- `trackTrade()`, `analyzeBehavior()`, 6 pattern detection (overtrading, FOMO, panic selling, loss aversion, disposition effect, revenge trading)
+- `calculateBehaviorScore()` — 4-axis: Discipline (30%), FOMO (25%), Patience (25%), Loss Aversion (20%)
+
+**Coaching Engine** (`lib/behavioral/coaching-engine.ts`):
+- `generateCoachingInsights()` — Up to 8 insights sorted by severity (critical/warning/info)
+- `coachOnTrade(ticker, action)` — Pre-trade warning system checking ticker history, FOMO, overtrading, streaks
+- `generateMonthlyBehaviorReport()` — Month-over-month comparison with improvements and success stories
+- `getSimilarTradesOutcome()` — Historical success rate on similar trades
+
+**Diary Analysis** (`lib/behavioral/diary-analysis.ts`):
+- `analyzeDiaryEntry()` — Sentiment analysis via Gemini API (bullish/neutral/bearish), emotion detection, conviction scoring
+- `extractLessons()` — Cross-references journal entries with trade outcomes, detects overconfidence patterns
+- `generateMonthlyLessonReport()` — Cost breakdown by mistake category, success stories, suggestions
+- `recallRelevantLessons()` — Retrieves past lessons for a ticker before trading
+
+**Behavior Guards** (`lib/behavioral/behavior-guards.ts`):
+- `checkBeforeTrade()` — 7 pre-trade checks: FOMO, overtrading, revenge trading, panic selling, concentration, losing streak, poor ticker history + trade rule enforcement
+- `suggestRiskGuards()` — Behavior-aware stop-loss and position sizing recommendations
+- `setTradeRule()` / `getTradeRules()` — Custom trade rules (max trades/week, max concentration, no buying on up days)
+
+**Peer Comparison** (`lib/social/peer-comparison.ts`):
+- `getUserPeerStats()` — Percentile rankings vs simulated cohorts (₹1L/₹10L/₹50L+ buckets)
+- `generateLeaderboard()` — Simulated leaderboard with timeframe scaling
+- `peerBenchmarking()` — 4-metric comparison with strengths/weaknesses analysis
+- `optInLeaderboard()` — Opt in/out toggle
+
+**Dashboard**: `/behavioral-insights` — 6-tab page (Behavior Score, Monthly Report, Peer Percentile, Coaching, Leaderboard, Lessons)
+**API**: `/api/behavioral` — GET (12 tabs) + POST (6 actions)
+**DB tables**: `behavior_trades`, `behavior_scores`, `diary_analysis`, `lessons_learned`, `user_trade_rules`, `peer_stats`
+
+**Files created**: `lib/behavioral/{behavior-tracker,coaching-engine,diary-analysis,behavior-guards,index}.ts`, `lib/social/peer-comparison.ts`, `app/behavioral-insights/page.tsx`, `app/api/behavioral/route.ts`
+**Files modified**: `components/Navbar.tsx`, `lib/schema.ts`, `architecture.md`
+
+---
+
+### 2026-08-02 — Statistical Forecasting
+
+**Volatility-Calibrated Cones** (`lib/forecasting/statistical-forecast.ts` → `volatilityCalibrated`):
+- Computes mean price and standard deviation from last 60 days
+- Scales volatility for 30-day horizon (σ√t)
+- Returns 68% cone (±1σ) and 95% cone (±2σ)
+- Persists results to `forecast_cones` table
+
+**Directional Accuracy** (`getDirectionalAccuracy`):
+- Backtests all BUY/SELL/HOLD signals from `rec_history` against actual 30-day price outcomes
+- Per-type accuracy: buy_accuracy, sell_accuracy, hold_accuracy with hit/miss counts
+- Caches per-ticker price data to minimize API calls (caps at 30 tickers)
+- Persists to `signal_accuracy` table
+- Honestly notes "Realistic 50-55% directional accuracy"
+
+**Anomaly Detection** (`detectAnomalies`):
+- Price pump/dump: Z-score > ±3σ from 60-day mean
+- Volume spike: > 3x 20-day average
+- Volatility spike: daily move > 2x rolling average return
+- Gap detection: open vs prior close > 2%
+- Severity levels: low/medium/high/critical with action recommendations
+
+**Statistical Forecast UI** (`app/stock/[symbol]/StatisticalForecast.tsx`):
+- Confidence cone visualization with visual bar (68%/95% bands)
+- Signal accuracy cards (buy/sell/hold) from rec_history
+- Anomaly alerts with severity dots, date, type, description
+- Integrated below PriceChart on stock detail page
+
+**DB tables**: `forecast_cones` (ticker, date, cones, volatility), `signal_accuracy` (type, accuracy, hits, misses)
+
+**Files created**: `lib/forecasting/{statistical-forecast,index}.ts`, `app/stock/[symbol]/StatisticalForecast.tsx`, `app/api/forecasting/route.ts`
+**Files modified**: `app/stock/[symbol]/page.tsx`, `lib/schema.ts`, `architecture.md`
+
+---
+
+### 2026-08-02 — Tax Compliance (India)
+
+**Capital Gains Calculator** (`lib/compliance/capital-gains.ts`):
+- FIFO-based gain/loss computation across all SELL transactions
+- LTCG (>12 months, 12.5% tax) vs STCG (≤12 months, 20% tax) classification
+- Includes fees in cost basis, handles partial sells
+- Filterable by financial year (April–March)
+
+**Cost Inflation Index Adjuster** (`lib/compliance/cost-inflation-index.ts`):
+- CII table from FY 2002 to 2026
+- Adjusts LTCG cost basis: `costBasis × (CII_current / CII_acquisition)`
+- FY detection from date (April boundary)
+
+**ITR Schedule 112A Generator** (`lib/compliance/itr-annexure.ts`):
+- CSV export matching ITR e-filing format
+- LTCG section with CII-adjusted costs, STCG section
+- Columns: S.No, Nature, Ticker, Dates, Consideration, Cost, CII Cost, Expenses, Income/Loss
+
+**Dividend Income Report** (`lib/compliance/dividend-report.ts`):
+- Groups DIVIDEND transactions by ticker and FY
+- Computes per-share, total dividend, TDS (10% if >₹5,000)
+- Net dividend after TDS deduction
+
+**Tax-Loss Harvesting** (`lib/compliance/tax-harvesting.ts`):
+- Identifies unrealized losses across active positions (live prices)
+- Categories: minor (<5%), moderate (5-20%), severe (>20%)
+- Estimated tax savings at STCG rate
+- Wash-sale detection: flags if BUY within 30 days of potential sell date
+
+**Compliance Dashboard** (`app/compliance/page.tsx`):
+- 4-tab UI: Capital Gains, ITR Annexure (CSV download), Dividend Income, Tax Optimization
+- FY selector (last 5 years)
+- Navbar link added under Investor Tools
+
+**Files created**: `lib/compliance/{capital-gains,cost-inflation-index,itr-annexure,dividend-report,tax-harvesting,index}.ts`, `app/compliance/page.tsx`, `app/api/compliance/route.ts`
+**Files modified**: `components/Navbar.tsx`, `architecture.md`
+
+---
+
+### 2026-08-02 — Advanced Risk Management
+
+**Risk Metrics Module** (`lib/risk/advanced-metrics.ts`):
+- VaR (95%), CVaR (Expected Shortfall), Sharpe Ratio, Sortino Ratio, Calmar Ratio
+- Max drawdown, daily & annualized volatility
+- Computed from portfolio snapshots (historical daily returns)
+
+**Position Sizing Engine** (`lib/risk/position-sizing.ts`):
+- Kelly Criterion, Half Kelly (conservative), volatility-based sizing, risk parity allocation
+- Safeguards: max 5% per position, min 1%
+- Estimates stock volatility from 52-week range
+
+**Drawdown Recovery Projector** (`lib/risk/recovery.ts`):
+- Projects recovery days from current drawdown at 3 return scenarios (8%/12%/18% annual)
+- Preset tables for -10%, -20%, -30%, -40%, -50% drawdown levels
+- Shows current drawdown, peak value, max historical drawdown
+
+**Enhanced Stress Scenarios** (`lib/risk-simulator/types.ts`):
+- Added 5 new scenarios: 2008 Financial Crisis (-57%), COVID Crash (-35%), Rising Rates, Geopolitical Crisis, Prolonged Recession (-25%)
+- Sector sensitivities added for all new scenarios
+- Total: 13 stress test scenarios (was 8)
+
+**Risk Management Dashboard** (`app/risk-management/page.tsx`):
+- 4-tab UI: Risk Metrics, Position Sizing, Drawdown Recovery, Stress Testing
+- Navbar link added under Portfolio Tools
+
+**Files created**: `lib/risk/{advanced-metrics,position-sizing,recovery,index}.ts`, `app/risk-management/page.tsx`, `app/api/risk-management/route.ts`
+**Files modified**: `lib/risk-simulator/types.ts`, `lib/risk-simulator/index.ts`, `components/Navbar.tsx`, `architecture.md`
+
+---
 
 ### 2026-08-02 — Real-time Streaming with WebSocket
 

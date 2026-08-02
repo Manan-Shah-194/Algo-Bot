@@ -3,6 +3,8 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams } from "next/navigation";
 import PriceChart from "@/components/PriceChart";
+import StatisticalForecast from "./StatisticalForecast";
+import ChartPatterns from "./ChartPatterns";
 import ScoreBar from "@/components/ScoreBar";
 import ErrorBanner from "@/components/ErrorBanner";
 import { formatINR, signPrefix, CALL_COLORS } from "@/lib/format";
@@ -545,6 +547,8 @@ export default function StockPage() {
 
       {/* Chart */}
       <div className="mb-6"><PriceChart symbol={symbol} /></div>
+      <div className="mb-6"><StatisticalForecast symbol={symbol} /></div>
+      <div className="mb-6"><ChartPatterns symbol={symbol} /></div>
 
       {/* Moving Averages */}
       <div className="mb-6">
