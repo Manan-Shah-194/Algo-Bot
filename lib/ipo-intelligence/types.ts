@@ -100,6 +100,28 @@ export interface IPODashboard {
   };
 }
 
+export interface IPOAIAnalysis {
+  company_name: string;
+  verdict: "strong_subscribe" | "subscribe" | "neutral" | "avoid" | "strong_avoid";
+  confidence: number; // 0-100
+  score: number; // 0-100 overall score
+  listing_gain_estimate: { low: number; mid: number; high: number } | null;
+  scores: {
+    financials: number; // 0-100
+    valuation: number;
+    gmp_sentiment: number;
+    promoter_quality: number;
+    business_quality: number;
+    risk: number; // 0-100 (higher = safer)
+  };
+  strengths: string[];
+  risks: string[];
+  detailed_reasoning: string;
+  should_apply: boolean;
+  category_size: string; // "retail" | "hni" | "both" | "avoid"
+  allotment_probability_estimate: string;
+}
+
 export interface IPOWatchlistEntry {
   ipo_id: number;
   company_name: string;

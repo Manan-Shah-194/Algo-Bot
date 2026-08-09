@@ -62,7 +62,7 @@ manually.
 45. **Investment Journal** — CRUD, mood/confidence tracking, monthly reviews, behavior analysis
 46. **Dividend Intelligence** — Analysis, portfolio income, screener, calendar, reinvestment projection
 47. **Insider Activity Tracker** — Shareholding patterns, pledge data, signals (synthetic data)
-48. **IPO Intelligence** — Dual-source scraping (investorgain.com GMP + ipowatch.in dates/details), detail page financials/peer comparison, SME/Mainboard classification, ticker autocomplete across all pages
+48. **IPO Intelligence** — Dual-source scraping (investorgain.com GMP + ipowatch.in dates/details), detail page financials/peer comparison, AI-powered subscribe/avoid analysis (Gemini), SME/Mainboard classification, ticker autocomplete across all pages
 49. **Strategy Builder** — Visual rule builder, save, run against 50-stock universe
 50. **AI Portfolio Analysis** — Analyzer, allocation (HHI), risk, insights, opportunities, alerts, summary
 51. **Performance Analytics** — Metrics, calibration, diagnostics, factor analysis, confidence intervals
@@ -701,7 +701,7 @@ Test framework: [Vitest](https://vitest.dev/) 4.x (`npm test` / `npm run test:wa
 - Dual-source fetch: ipowatch.in (dates/type/status/detail URLs) + investorgain.com (GMP), merged by fuzzy name matching via `normalizeName()`
 
 **IPO Types** (`lib/ipo-intelligence/types.ts`):
-- New interfaces: `IPOFinancials`, `IPOPeerComparison`, `IPODetailData`
+- New interfaces: `IPOFinancials`, `IPOPeerComparison`, `IPODetailData`, `IPOAIAnalysis`
 - `IPOEntry` now includes `allotment_date` field
 - `IPODashboard` now includes `closed: IPOEntry[]` array
 
@@ -726,7 +726,24 @@ Test framework: [Vitest](https://vitest.dev/) 4.x (`npm test` / `npm run test:wa
 - Root cause: Yahoo Finance `range=1y` returned ~252 bars but engine needs MIN_LOOKBACK(200) + 120 = 320 bars minimum
 - Fix: added optional `range` parameter to `fetchHistoryOHLCV()` and `MarketDataProvider.getHistoryOHLCV()`, backtesting API now uses `range=2y`
 
-**Files created**: `components/TickerAutocomplete.tsx`
+**AI IPO Analyzer** (`lib/ipo-intelligence/ai-analyzer.ts`):
+- `analyzeIPOWithAI(entry)` — sends all available data (financials, GMP, peers, valuations, promoter holding) to Gemini for subscribe/avoid verdict
+- Builds comprehensive data summary from IPOEntry + IPODetailData (fetches detail page automatically)
+- 6 factor scores: Financials, Valuation, GMP & Sentiment, Promoter Quality, Business Quality, Risk (safety)
+- Listing gain estimates (bear/expected/bull case)
+- Verdict: strong_subscribe / subscribe / neutral / avoid / strong_avoid with confidence %
+- Allotment probability estimate, category recommendation (retail/HNI/both)
+- Deterministic fallback analysis if Gemini unavailable
+- 30-minute cache per IPO
+
+**IPO Page UI** — AI analysis button on each expanded card:
+- "AI Analysis — Should I Apply?" gradient button
+- Verdict banner with score/100, confidence %, listing gain estimates
+- 6 factor score bars with color coding
+- Strengths/risks split view, allotment probability, detailed AI reasoning
+- Re-analyze button for fresh analysis
+
+**Files created**: `components/TickerAutocomplete.tsx`, `lib/ipo-intelligence/ai-analyzer.ts`
 **Files modified**: `lib/ipo-intelligence/scraper.ts`, `lib/ipo-intelligence/types.ts`, `lib/ipo-intelligence/index.ts`, `app/api/ipo/route.ts`, `app/ipo/page.tsx`, `app/api/backtesting/route.ts`, `lib/markets.ts`, `lib/data-providers/provider.ts`, `lib/data-providers/yahoo-provider.ts`, `app/backtesting/page.tsx`, `app/insider/page.tsx`, `app/multi-agent/page.tsx`, `app/explain/page.tsx`, `app/earnings/page.tsx`, `app/reports/page.tsx`, `app/dividends/page.tsx`, `app/alerts/page.tsx`, `app/risk-management/page.tsx`, `app/news/page.tsx`, `architecture.md`
 
 ---

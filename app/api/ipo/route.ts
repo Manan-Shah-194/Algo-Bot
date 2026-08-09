@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { addIPO, updateIPO, deleteIPO, getIPO, listIPOs, getIPODashboard, analyzeIPO, fetchLiveIPOs } from "../../../lib/ipo-intelligence";
 import { fetchIPODetail } from "../../../lib/ipo-intelligence/scraper";
+import { analyzeIPOWithAI } from "../../../lib/ipo-intelligence/ai-analyzer";
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -47,6 +48,12 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+
+    if (body.action === "ai-analyze") {
+      const analysis = await analyzeIPOWithAI(body.entry);
+      return NextResponse.json(analysis);
+    }
+
     if (!body.company_name) return NextResponse.json({ error: "company_name required" }, { status: 400 });
     const ipo = await addIPO(body);
     return NextResponse.json(ipo, { status: 201 });

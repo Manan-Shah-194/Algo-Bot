@@ -48,6 +48,21 @@ interface IPODetailData {
   financials: IPOFinancials | null; peers: IPOPeerComparison[];
 }
 
+interface IPOAIAnalysis {
+  company_name: string;
+  verdict: "strong_subscribe" | "subscribe" | "neutral" | "avoid" | "strong_avoid";
+  confidence: number;
+  score: number;
+  listing_gain_estimate: { low: number; mid: number; high: number } | null;
+  scores: { financials: number; valuation: number; gmp_sentiment: number; promoter_quality: number; business_quality: number; risk: number };
+  strengths: string[];
+  risks: string[];
+  detailed_reasoning: string;
+  should_apply: boolean;
+  category_size: string;
+  allotment_probability_estimate: string;
+}
+
 interface Dashboard {
   upcoming: IPOEntry[]; open: IPOEntry[]; closed: IPOEntry[]; recently_listed: IPOEntry[];
   live_count?: number;
@@ -106,6 +121,7 @@ export default function IPOPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, { data: IPODetailData | null; loading: boolean; error: boolean }>>({});
+  const [aiAnalyses, setAiAnalyses] = useState<Record<string, { data: IPOAIAnalysis | null; loading: boolean; error: boolean }>>({});
   const [form, setForm] = useState({ company_name: "", symbol: "", issue_size: "", price_band_low: "", price_band_high: "", open_date: "", close_date: "", status: "upcoming", gmp: "", notes: "", ipo_type: "Mainboard" });
 
   const loadDashboard = useCallback(async () => {
@@ -177,6 +193,23 @@ export default function IPOPage() {
       if (detailUrl && !details[cardKey]) {
         loadDetail(cardKey, detailUrl);
       }
+    }
+  }
+
+  async function runAIAnalysis(cardKey: string, ipo: IPOEntry) {
+    if (aiAnalyses[cardKey]?.loading) return;
+    setAiAnalyses(prev => ({ ...prev, [cardKey]: { data: null, loading: true, error: false } }));
+    try {
+      const res = await fetch("/api/ipo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "ai-analyze", entry: ipo }),
+      });
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      setAiAnalyses(prev => ({ ...prev, [cardKey]: { data, loading: false, error: false } }));
+    } catch {
+      setAiAnalyses(prev => ({ ...prev, [cardKey]: { data: null, loading: false, error: true } }));
     }
   }
 
@@ -286,6 +319,144 @@ export default function IPOPage() {
         {/* Expanded Detail */}
         {isExpanded && (
           <div className="border-t border-slate-200 dark:border-slate-700/60 bg-slate-50 dark:bg-[#0a0f1e] p-4 space-y-5">
+            {/* AI Analysis Button */}
+            {(() => {
+              const ai = aiAnalyses[cardKey];
+              return (
+                <div>
+                  {!ai && (
+                    <button onClick={(e) => { e.stopPropagation(); runAIAnalysis(cardKey, ipo); }}
+                      className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-all shadow-md">
+                      <span className="text-base">&#x2728;</span> AI Analysis — Should I Apply?
+                    </button>
+                  )}
+                  {ai?.loading && (
+                    <div className="text-center py-4">
+                      <div className="inline-flex items-center gap-2 text-sm text-amber-500">
+                        <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
+                        Analyzing financials, GMP, peers, valuations...
+                      </div>
+                    </div>
+                  )}
+                  {ai?.error && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-red-400">AI analysis failed</span>
+                      <button onClick={(e) => { e.stopPropagation(); runAIAnalysis(cardKey, ipo); }} className="text-xs text-amber-500 underline">Retry</button>
+                    </div>
+                  )}
+                  {ai?.data && (() => {
+                    const a = ai.data;
+                    const verdictConfig: Record<string, { label: string; color: string; bg: string }> = {
+                      strong_subscribe: { label: "STRONG SUBSCRIBE", color: "text-green-400", bg: "bg-green-500/15 border-green-500/40" },
+                      subscribe: { label: "SUBSCRIBE", color: "text-emerald-400", bg: "bg-emerald-500/15 border-emerald-500/40" },
+                      neutral: { label: "NEUTRAL", color: "text-yellow-400", bg: "bg-yellow-500/15 border-yellow-500/40" },
+                      avoid: { label: "AVOID", color: "text-red-400", bg: "bg-red-500/15 border-red-500/40" },
+                      strong_avoid: { label: "STRONG AVOID", color: "text-red-500", bg: "bg-red-500/20 border-red-500/50" },
+                    };
+                    const vc = verdictConfig[a.verdict] || verdictConfig.neutral;
+
+                    return (
+                      <div className="space-y-4">
+                        {/* Verdict Banner */}
+                        <div className={`rounded-xl border-2 ${vc.bg} p-4`}>
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <span className={`text-lg font-bold ${vc.color}`}>{vc.label}</span>
+                              <div className="text-xs text-slate-500 mt-0.5">
+                                {a.should_apply ? "Apply" : "Skip"} — {a.category_size === "both" ? "Retail + HNI" : a.category_size === "retail" ? "Retail category" : a.category_size === "hni" ? "HNI category" : "Not recommended"}
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="text-2xl font-bold text-slate-900 dark:text-white">{a.score}<span className="text-sm text-slate-400">/100</span></div>
+                              <div className="text-[10px] text-slate-500">{a.confidence}% confidence</div>
+                            </div>
+                          </div>
+                          {a.listing_gain_estimate && (
+                            <div className="mt-3 flex gap-3">
+                              <div className="text-center flex-1 bg-white/50 dark:bg-white/5 rounded-lg py-1.5">
+                                <div className="text-[9px] text-slate-500">Bear Case</div>
+                                <div className={`text-xs font-bold ${a.listing_gain_estimate.low >= 0 ? "text-green-500" : "text-red-400"}`}>
+                                  {a.listing_gain_estimate.low >= 0 ? "+" : ""}₹{a.listing_gain_estimate.low}
+                                </div>
+                              </div>
+                              <div className="text-center flex-1 bg-white/50 dark:bg-white/5 rounded-lg py-1.5">
+                                <div className="text-[9px] text-slate-500">Expected</div>
+                                <div className={`text-sm font-bold ${a.listing_gain_estimate.mid >= 0 ? "text-green-500" : "text-red-400"}`}>
+                                  {a.listing_gain_estimate.mid >= 0 ? "+" : ""}₹{a.listing_gain_estimate.mid}
+                                </div>
+                              </div>
+                              <div className="text-center flex-1 bg-white/50 dark:bg-white/5 rounded-lg py-1.5">
+                                <div className="text-[9px] text-slate-500">Bull Case</div>
+                                <div className={`text-xs font-bold ${a.listing_gain_estimate.high >= 0 ? "text-green-500" : "text-red-400"}`}>
+                                  {a.listing_gain_estimate.high >= 0 ? "+" : ""}₹{a.listing_gain_estimate.high}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Factor Scores */}
+                        <div>
+                          <h4 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-2">Factor Scores</h4>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            {[
+                              { label: "Financials", val: a.scores.financials },
+                              { label: "Valuation", val: a.scores.valuation },
+                              { label: "GMP & Sentiment", val: a.scores.gmp_sentiment },
+                              { label: "Promoter Quality", val: a.scores.promoter_quality },
+                              { label: "Business Quality", val: a.scores.business_quality },
+                              { label: "Safety (Risk)", val: a.scores.risk },
+                            ].map(f => (
+                              <div key={f.label} className="bg-white dark:bg-[#131b30] rounded-lg p-2.5 border border-slate-200 dark:border-slate-700/40">
+                                <div className="text-[10px] text-slate-500 mb-1">{f.label}</div>
+                                <div className="flex items-center gap-2">
+                                  <div className="flex-1 h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+                                    <div className={`h-full rounded-full ${f.val >= 70 ? "bg-green-500" : f.val >= 40 ? "bg-amber-500" : "bg-red-500"}`} style={{ width: `${f.val}%` }} />
+                                  </div>
+                                  <span className={`text-xs font-bold ${f.val >= 70 ? "text-green-500" : f.val >= 40 ? "text-amber-500" : "text-red-400"}`}>{f.val}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Strengths & Risks */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {a.strengths.length > 0 && (
+                            <div className="bg-green-50 dark:bg-green-500/5 rounded-lg p-3 border border-green-200 dark:border-green-500/20">
+                              <div className="text-[10px] font-semibold text-green-600 dark:text-green-400 uppercase tracking-wider mb-1.5">Strengths</div>
+                              {a.strengths.map((s, i) => <div key={i} className="text-xs text-slate-700 dark:text-slate-300 flex gap-1.5 mb-1"><span className="text-green-500 flex-shrink-0">+</span>{s}</div>)}
+                            </div>
+                          )}
+                          {a.risks.length > 0 && (
+                            <div className="bg-red-50 dark:bg-red-500/5 rounded-lg p-3 border border-red-200 dark:border-red-500/20">
+                              <div className="text-[10px] font-semibold text-red-600 dark:text-red-400 uppercase tracking-wider mb-1.5">Risks</div>
+                              {a.risks.map((r, i) => <div key={i} className="text-xs text-slate-700 dark:text-slate-300 flex gap-1.5 mb-1"><span className="text-red-400 flex-shrink-0">-</span>{r}</div>)}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Allotment Probability */}
+                        <div className="bg-white dark:bg-[#131b30] rounded-lg p-3 border border-slate-200 dark:border-slate-700/40">
+                          <div className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider mb-1">Allotment Probability</div>
+                          <div className="text-xs text-slate-700 dark:text-slate-300">{a.allotment_probability_estimate}</div>
+                        </div>
+
+                        {/* Detailed Reasoning */}
+                        <div className="bg-white dark:bg-[#131b30] rounded-lg p-3 border border-slate-200 dark:border-slate-700/40">
+                          <div className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider mb-1">AI Reasoning</div>
+                          <div className="text-xs text-slate-600 dark:text-slate-400 whitespace-pre-line leading-relaxed">{a.detailed_reasoning}</div>
+                        </div>
+
+                        <button onClick={(e) => { e.stopPropagation(); runAIAnalysis(cardKey, ipo); }}
+                          className="text-[10px] text-amber-500 hover:text-amber-400 underline">Re-analyze</button>
+                      </div>
+                    );
+                  })()}
+                </div>
+              );
+            })()}
+
             {det?.loading && <div className="text-xs text-slate-500 animate-pulse py-4 text-center">Loading company details, financials &amp; peer comparison...</div>}
             {det?.error && !det.data && <div className="text-xs text-slate-500 py-2">Could not load details from ipowatch.in</div>}
             {!detailUrl && !det && <div className="text-xs text-slate-500 py-2">Detail page not available for this IPO</div>}
