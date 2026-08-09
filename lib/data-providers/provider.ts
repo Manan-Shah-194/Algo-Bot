@@ -15,7 +15,7 @@ export interface MarketDataProvider {
 
   getQuote(symbol: string): Promise<Quote>;
   getHistory(symbol: string): Promise<number[]>;
-  getHistoryOHLCV(symbol: string): Promise<OHLCVBar[]>;
+  getHistoryOHLCV(symbol: string, range?: string): Promise<OHLCVBar[]>;
   getOHLC(symbol: string, range: string): Promise<Candle[]>;
   getFundamentals(symbol: string): Promise<Fundamentals>;
   getFinancials(symbol: string): Promise<Financials>;

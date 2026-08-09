@@ -37,8 +37,8 @@ export class YahooProvider implements MarketDataProvider {
     return yHistory(symbol);
   }
 
-  getHistoryOHLCV(symbol: string): Promise<OHLCVBar[]> {
-    return yHistoryOHLCV(symbol);
+  getHistoryOHLCV(symbol: string, range?: string): Promise<OHLCVBar[]> {
+    return yHistoryOHLCV(symbol, range);
   }
 
   getOHLC(symbol: string, range: string): Promise<Candle[]> {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import TickerAutocomplete from "@/components/TickerAutocomplete";
 
 interface DividendAnalysis {
   ticker: string; name: string; current_price: number; dividend_yield: number;
@@ -73,8 +74,10 @@ export default function DividendsPage() {
       {tab === "stock" && (
         <>
           <div className="flex gap-2 mb-6">
-            <input value={ticker} onChange={e => setTicker(e.target.value)} onKeyDown={e => e.key === "Enter" && analyzeStock()}
-              placeholder="Enter ticker (e.g. ITC)" className="px-4 py-2.5 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-xl text-sm w-48" />
+            <div className="w-48">
+              <TickerAutocomplete value={ticker} onChange={setTicker} placeholder="Enter ticker (e.g. ITC)"
+                className="px-4 py-2.5 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-xl text-sm w-full" />
+            </div>
             <button onClick={analyzeStock} disabled={loading} className="bg-gold-500 hover:bg-gold-600 disabled:opacity-50 text-navy-950 font-semibold px-5 py-2.5 rounded-xl text-sm">
               {loading ? "Analyzing…" : "Analyze"}
             </button>

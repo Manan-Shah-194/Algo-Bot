@@ -107,10 +107,10 @@ export async function fetchHistory(symbol: string): Promise<number[]> {
 import type { OHLCVBar } from "./indicators";
 export type { OHLCVBar };
 
-export async function fetchHistoryOHLCV(symbol: string): Promise<OHLCVBar[]> {
-  return cached(`historyOHLCV:${symbol.toUpperCase()}`, HISTORY_TTL, async () => {
+export async function fetchHistoryOHLCV(symbol: string, range: string = "1y"): Promise<OHLCVBar[]> {
+  return cached(`historyOHLCV:${symbol.toUpperCase()}:${range}`, HISTORY_TTL, async () => {
     const ticker = resolveYahoo(symbol);
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=1y`;
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=${range}`;
     const res = await fetch(url, { headers: YF_HEADERS, cache: "no-store" });
     if (!res.ok) throw new Error(`Yahoo Finance ${res.status}`);
     const json = await res.json();

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import TickerAutocomplete from "@/components/TickerAutocomplete";
 
 interface QuarterlyResult {
   quarter: string;
@@ -134,8 +135,10 @@ export default function EarningsPage() {
       <p className="text-sm text-slate-400 mb-6">AI-powered quarterly earnings analysis — revenue, profits, margins, EPS trends, and impact on recommendations.</p>
 
       <form onSubmit={e => { e.preventDefault(); run(); }} className="flex gap-3 mb-6">
-        <input value={ticker} onChange={e => setTicker(e.target.value)} placeholder="Enter ticker (e.g. RELIANCE)"
-          className="flex-1 max-w-xs px-4 py-2.5 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-xl text-sm" />
+        <div className="flex-1 max-w-xs">
+          <TickerAutocomplete value={ticker} onChange={setTicker} placeholder="Enter ticker (e.g. RELIANCE)"
+            className="w-full px-4 py-2.5 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-xl text-sm" />
+        </div>
         <button type="submit" disabled={loading || !ticker.trim()}
           className="bg-gold-500 hover:bg-gold-600 text-navy-950 font-semibold px-5 py-2.5 rounded-xl text-sm disabled:opacity-50 transition-colors">
           {loading ? "Analysing…" : "Analyse Earnings"}

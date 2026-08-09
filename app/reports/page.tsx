@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import TickerAutocomplete from "@/components/TickerAutocomplete";
 
 interface ReportType { type: string; label: string; description: string; requires_ticker: boolean; }
 interface ReportSection { title: string; type: "text" | "table" | "metrics" | "list"; content: string; table_headers?: string[]; table_rows?: string[][]; metrics?: { label: string; value: string; }[]; items?: string[]; }
@@ -123,8 +124,10 @@ export default function ReportsPage() {
           {selectedType && (
             <div className="flex flex-wrap gap-3 mb-6">
               {types.find(t => t.type === selectedType)?.requires_ticker && (
-                <input value={ticker} onChange={e => setTicker(e.target.value)} placeholder="Enter ticker (e.g. RELIANCE)"
-                  className="px-4 py-2.5 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-xl text-sm w-48" />
+                <div className="w-48">
+                  <TickerAutocomplete value={ticker} onChange={setTicker} placeholder="Enter ticker (e.g. RELIANCE)"
+                    className="px-4 py-2.5 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-xl text-sm w-full" />
+                </div>
               )}
               <button onClick={generate} disabled={generating}
                 className="bg-gold-500 hover:bg-gold-600 disabled:opacity-50 text-navy-950 font-semibold px-6 py-2.5 rounded-xl text-sm transition-colors">

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import TickerAutocomplete from "@/components/TickerAutocomplete";
 import type {
   BacktestResult,
   BucketStats,
@@ -284,13 +285,15 @@ export default function BacktestingPage() {
 
       {/* Controls */}
       <div className="flex flex-wrap items-center gap-3 mb-6">
-        <input
-          type="text"
-          value={tickerInput}
-          onChange={e => setTickerInput(e.target.value)}
-          placeholder="RELIANCE,TCS,INFY"
-          className="bg-white dark:bg-navy-800 border border-slate-300 dark:border-navy-600 rounded-lg px-3 py-2 text-sm flex-1 min-w-[200px]"
-        />
+        <div className="flex-1 min-w-[200px]">
+          <TickerAutocomplete
+            value={tickerInput}
+            onChange={setTickerInput}
+            placeholder="RELIANCE, TCS, INFY"
+            multiple
+            className="bg-white dark:bg-navy-800 border border-slate-300 dark:border-navy-600 rounded-lg px-3 py-2 text-sm w-full dark:text-slate-100"
+          />
+        </div>
         <button
           onClick={runBacktest}
           disabled={loading}

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import TickerAutocomplete from "@/components/TickerAutocomplete";
 
 /* ── Types ── */
 type AlertCategory = "technical" | "recommendation" | "portfolio";
@@ -210,7 +211,7 @@ export default function AlertsPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-[10px] text-slate-400 uppercase block mb-1">Ticker (optional)</label>
-                    <input value={formTicker} onChange={e => setFormTicker(e.target.value.toUpperCase())}
+                    <TickerAutocomplete value={formTicker} onChange={v => setFormTicker(v.toUpperCase())}
                       placeholder="e.g. RELIANCE" className="w-full px-3 py-2 rounded-lg bg-navy-900 border border-navy-700 text-white text-sm" />
                   </div>
                   <div>

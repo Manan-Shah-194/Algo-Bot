@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import TickerAutocomplete from "@/components/TickerAutocomplete";
 
 interface AgentOutput {
   agent: string; ticker: string; confidence: number; signal: string;
@@ -51,8 +52,10 @@ export default function MultiAgentPage() {
       </div>
 
       <div className="flex gap-2 mb-6">
-        <input value={ticker} onChange={e => setTicker(e.target.value)} onKeyDown={e => e.key === "Enter" && analyze()}
-          placeholder="Enter ticker (e.g. TCS)" className="px-4 py-2.5 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-xl text-sm w-48" />
+        <div className="w-48">
+          <TickerAutocomplete value={ticker} onChange={setTicker} placeholder="Enter ticker (e.g. TCS)"
+            className="px-4 py-2.5 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-xl text-sm w-full" />
+        </div>
         <button onClick={analyze} disabled={loading} className="bg-gold-500 hover:bg-gold-600 disabled:opacity-50 text-navy-950 font-semibold px-6 py-2.5 rounded-xl text-sm">
           {loading ? "Running 10 Agents…" : "Run Analysis"}
         </button>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import TickerAutocomplete from "@/components/TickerAutocomplete";
 
 type Tab = "metrics" | "sizing" | "recovery" | "stress";
 
@@ -91,13 +92,10 @@ function SizingTab() {
   return (
     <div>
       <div className="flex gap-2 mb-6">
-        <input
-          value={ticker}
-          onChange={(e) => setTicker(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && calculate()}
-          placeholder="Enter ticker (e.g. RELIANCE)"
-          className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 text-navy-950 dark:text-slate-100 text-sm"
-        />
+        <div className="flex-1">
+          <TickerAutocomplete value={ticker} onChange={setTicker} placeholder="Enter ticker (e.g. RELIANCE)"
+            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 text-navy-950 dark:text-slate-100 text-sm" />
+        </div>
         <button
           onClick={calculate}
           disabled={loading || !ticker.trim()}

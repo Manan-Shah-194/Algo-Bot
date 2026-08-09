@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const provider = getProvider();
-    const niftyBars = await provider.getHistoryOHLCV("NIFTY").catch(() => [] as OHLCVBar[]);
+    const niftyBars = await provider.getHistoryOHLCV("NIFTY", "2y").catch(() => [] as OHLCVBar[]);
 
     const failed: string[] = [];
     const results: BacktestResult[] = [];
@@ -54,7 +54,7 @@ export async function GET(req: NextRequest) {
     const settled = await runWithConcurrency(
       tickers,
       async (ticker) => {
-        const bars = await provider.getHistoryOHLCV(ticker);
+        const bars = await provider.getHistoryOHLCV(ticker, "2y");
         return runFullBacktest(ticker, bars, niftyBars.length > 0 ? niftyBars : null);
       },
       CONCURRENCY

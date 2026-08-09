@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import ErrorBanner from "@/components/ErrorBanner";
+import TickerAutocomplete from "@/components/TickerAutocomplete";
 
 interface NewsItem {
   title: string;
@@ -119,12 +120,8 @@ export default function NewsPage() {
       <form onSubmit={handleSearch} className="flex items-end gap-3 mb-8 p-4 bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 shadow-card">
         <div className="flex flex-col gap-1 flex-1">
           <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Search ticker sentiment</label>
-          <input
-            placeholder="e.g. TCS, RELIANCE, INFY"
-            value={ticker}
-            onChange={(e) => setTicker(e.target.value)}
-            className="px-3 py-2 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-navy-500"
-          />
+          <TickerAutocomplete value={ticker} onChange={setTicker} placeholder="e.g. TCS, RELIANCE, INFY" multiple
+            className="px-3 py-2 border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 dark:text-slate-100 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-navy-500 w-full" />
         </div>
         <button
           type="submit"
