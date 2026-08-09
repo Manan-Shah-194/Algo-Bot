@@ -1,5 +1,5 @@
 import { cached } from "../cache";
-import type { IPOEntry, IPOStatus } from "./types";
+import type { IPOEntry, IPOStatus, IPODetailData, IPOFinancials, IPOPeerComparison } from "./types";
 
 export interface LiveIPO {
   company_name: string;
@@ -13,11 +13,13 @@ export interface LiveIPO {
   listing_date: string | null;
   status: IPOStatus;
   ipo_type: string | null;
+  detail_url: string | null;
   is_live: true;
 }
 
 const CACHE_KEY = "live_ipo_gmp";
 const CACHE_TTL = 30 * 60 * 1000;
+const DETAIL_CACHE_TTL = 60 * 60 * 1000; // 1 hour for detail pages
 
 const HEADERS = {
   "User-Agent":
@@ -25,6 +27,8 @@ const HEADERS = {
   Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
   "Accept-Language": "en-US,en;q=0.9",
 };
+
+// ── Date Parsing ──────────────────────────────────────────────────────────
 
 function parseDateRange(raw: string): { open: string | null; close: string | null } {
   if (!raw || !raw.trim()) return { open: null, close: null };
@@ -35,9 +39,13 @@ function parseDateRange(raw: string): { open: string | null; close: string | nul
   );
   if (rangeMatch) {
     const [, m1, d1, m2, d2, y] = rangeMatch;
-    const open = tryParseDate(`${m1} ${d1}, ${y}`);
-    const close = tryParseDate(`${m2} ${d2}, ${y}`);
-    return { open, close };
+    return { open: tryParseDate(`${m1} ${d1}, ${y}`), close: tryParseDate(`${m2} ${d2}, ${y}`) };
+  }
+
+  const ddMonRange = cleaned.match(/(\d{1,2})\s*[–\-]\s*(\d{1,2})\s+([A-Za-z]+),?\s*(\d{4})/);
+  if (ddMonRange) {
+    const [, d1, d2, mon, y] = ddMonRange;
+    return { open: tryParseDate(`${mon} ${d1}, ${y}`), close: tryParseDate(`${mon} ${d2}, ${y}`) };
   }
 
   const singleMatch = cleaned.match(/([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})/);
@@ -46,16 +54,18 @@ function parseDateRange(raw: string): { open: string | null; close: string | nul
     return { open: d, close: d };
   }
 
-  // Try DD Mon YYYY or DD-Mon-YYYY format
-  const ddMonMatch = cleaned.match(/(\d{1,2})\s*[–\-]\s*(\d{1,2})\s+([A-Za-z]+),?\s*(\d{4})/);
-  if (ddMonMatch) {
-    const [, d1, d2, mon, y] = ddMonMatch;
-    const open = tryParseDate(`${mon} ${d1}, ${y}`);
-    const close = tryParseDate(`${mon} ${d2}, ${y}`);
-    return { open, close };
-  }
-
   return { open: null, close: null };
+}
+
+function parseSingleDate(raw: string): string | null {
+  if (!raw || !raw.trim()) return null;
+  const cleaned = raw.replace(/\s+/g, " ").trim();
+  // "August 17, 2026" or "17 Aug 2026" or "Aug 17, 2026"
+  const m1 = cleaned.match(/([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})/);
+  if (m1) return tryParseDate(cleaned);
+  const m2 = cleaned.match(/(\d{1,2})\s+([A-Za-z]+),?\s*(\d{4})/);
+  if (m2) return tryParseDate(`${m2[2]} ${m2[1]}, ${m2[3]}`);
+  return tryParseDate(cleaned);
 }
 
 function tryParseDate(s: string): string | null {
@@ -75,13 +85,21 @@ function parseNumber(s: string): number | null {
   return isNaN(n) ? null : n;
 }
 
+function extractText(cell: string): string {
+  return cell.replace(/<[^>]+>/g, "").replace(/&[^;]+;/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function extractHref(cell: string): string | null {
+  const m = cell.match(/href=["']([^"']+)["']/i);
+  return m ? m[1] : null;
+}
+
 function inferStatus(statusText: string, openDate: string | null, closeDate: string | null): IPOStatus {
   const lower = statusText.toLowerCase().trim();
   if (lower.includes("open") || lower.includes("live")) return "open";
   if (lower.includes("upcoming") || lower.includes("soon")) return "upcoming";
   if (lower.includes("closed") || lower.includes("close")) return "closed";
   if (lower.includes("listed") || lower.includes("list")) return "listed";
-
   if (openDate && closeDate) {
     const now = new Date();
     const open = new Date(openDate);
@@ -93,6 +111,8 @@ function inferStatus(statusText: string, openDate: string | null, closeDate: str
   return "upcoming";
 }
 
+// ── IPOWatch Main Table Scraper ──────────────────────────────────────────
+
 async function scrapeIPOWatch(): Promise<LiveIPO[]> {
   const url = "https://ipowatch.in/ipo-grey-market-premium-latest-ipo-gmp/";
   const res = await fetch(url, { headers: HEADERS });
@@ -103,7 +123,6 @@ async function scrapeIPOWatch(): Promise<LiveIPO[]> {
 
 export function parseIPOWatchHTML(html: string): LiveIPO[] {
   const results: LiveIPO[] = [];
-
   const tableMatch = html.match(/<table[^>]*>[\s\S]*?<\/table>/gi);
   if (!tableMatch) return [];
 
@@ -118,12 +137,10 @@ export function parseIPOWatchHTML(html: string): LiveIPO[] {
       const cells = row.match(/<td[^>]*>([\s\S]*?)<\/td>/gi);
       if (!cells || cells.length < 6) continue;
 
-      const extractText = (cell: string) =>
-        cell.replace(/<[^>]+>/g, "").replace(/&[^;]+;/g, " ").replace(/\s+/g, " ").trim();
-
       const name = extractText(cells[0]);
       if (!name || name.toLowerCase().includes("ipo name")) continue;
 
+      const detailUrl = extractHref(cells[0]);
       const gmpText = extractText(cells[1]);
       const priceBandText = extractText(cells[3] || "");
       const estListingText = extractText(cells[4] || "");
@@ -153,12 +170,254 @@ export function parseIPOWatchHTML(html: string): LiveIPO[] {
         listing_date: null,
         status,
         ipo_type: typeText,
+        detail_url: detailUrl,
         is_live: true,
       });
     }
   }
   return results;
 }
+
+// ── IPOWatch Detail Page Scraper ─────────────────────────────────────────
+
+export function parseIPODetailHTML(html: string): IPODetailData {
+  const detail: IPODetailData = {
+    company_name: "",
+    detail_url: null,
+    open_date: null, close_date: null, allotment_date: null, listing_date: null,
+    lot_size: null, min_amount: null, issue_size: null,
+    fresh_issue: null, offer_for_sale: null, listing_at: null,
+    registrar: null, lead_managers: null,
+    promoter_holding_pre: null, promoter_holding_post: null,
+    qib_allocation: null, nii_allocation: null, retail_allocation: null,
+    use_of_proceeds: [], company_description: null,
+    financials: null, peers: [],
+  };
+
+  // Extract key-value pairs from the page (typically in tables or definition lists)
+  const kvPairs = new Map<string, string>();
+
+  // Match table rows with 2 cells (label: value)
+  const kvRows = html.match(/<tr[^>]*>\s*<t[dh][^>]*>[\s\S]*?<\/t[dh]>\s*<t[dh][^>]*>[\s\S]*?<\/t[dh]>\s*<\/tr>/gi) || [];
+  for (const row of kvRows) {
+    const cells = row.match(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi);
+    if (cells && cells.length >= 2) {
+      const key = extractText(cells[0]).toLowerCase();
+      const val = extractText(cells[1]);
+      if (key && val && val !== "-" && val !== "—") kvPairs.set(key, val);
+    }
+  }
+
+  // Parse dates
+  for (const [key, val] of kvPairs) {
+    if (key.includes("open") && key.includes("date")) detail.open_date = parseSingleDate(val);
+    else if (key.includes("close") && key.includes("date")) detail.close_date = parseSingleDate(val);
+    else if (key.includes("allotment") && key.includes("date")) detail.allotment_date = parseSingleDate(val);
+    else if (key.includes("listing") && key.includes("date")) detail.listing_date = parseSingleDate(val);
+    else if (key.includes("lot") && key.includes("size")) detail.lot_size = parseNumber(val);
+    else if (key.includes("minimum") && key.includes("amount")) detail.min_amount = parseNumber(val);
+    else if (key.includes("issue") && key.includes("size")) detail.issue_size = parseNumber(val.replace(/crore[s]?/i, "").replace(/cr/i, ""));
+    else if (key.includes("fresh") && key.includes("issue")) detail.fresh_issue = val;
+    else if (key.includes("offer") && key.includes("sale")) detail.offer_for_sale = val;
+    else if (key.includes("listing") && (key.includes("at") || key.includes("on"))) detail.listing_at = val;
+    else if (key.includes("registrar")) detail.registrar = val;
+    else if (key.includes("lead") || key.includes("merchant") || key.includes("banker")) detail.lead_managers = val;
+  }
+
+  // Parse allocation percentages
+  for (const [key, val] of kvPairs) {
+    const pctVal = parseNumber(val.replace(/%/g, ""));
+    if (key.includes("qib")) detail.qib_allocation = pctVal;
+    else if (key.includes("nii") || key.includes("hni")) detail.nii_allocation = pctVal;
+    else if (key.includes("retail") && key.includes("alloc")) detail.retail_allocation = pctVal;
+  }
+
+  // Parse promoter holding
+  for (const [key, val] of kvPairs) {
+    if (key.includes("promoter") && key.includes("pre")) {
+      detail.promoter_holding_pre = parseNumber(val.replace(/%/g, ""));
+    } else if (key.includes("promoter") && key.includes("post")) {
+      detail.promoter_holding_post = parseNumber(val.replace(/%/g, ""));
+    }
+  }
+
+  // Parse financial data table
+  // Look for tables with Revenue/Expenses/PAT/Assets headers
+  const tables = html.match(/<table[^>]*>[\s\S]*?<\/table>/gi) || [];
+  for (const table of tables) {
+    const tLower = table.toLowerCase();
+    if ((tLower.includes("revenue") || tLower.includes("pat") || tLower.includes("profit")) && tLower.includes("fy")) {
+      const financials = parseFinancialTable(table);
+      if (financials && financials.revenue.length > 0) {
+        detail.financials = financials;
+        break;
+      }
+    }
+  }
+
+  // Parse valuation metrics from KV pairs
+  if (detail.financials) {
+    for (const [key, val] of kvPairs) {
+      const num = parseNumber(val.replace(/%/g, ""));
+      if (num === null) continue;
+      if (key.includes("eps")) detail.financials.eps = num;
+      else if (key === "nav" || key.includes("nav") && !key.includes("name")) detail.financials.nav = num;
+      else if (key.includes("roe") || key.includes("ronw") || key.includes("return on net worth")) detail.financials.roe = num;
+      else if (key.includes("roce") || key.includes("return on capital")) detail.financials.roce = num;
+      else if (key.includes("pat") && key.includes("margin")) detail.financials.pat_margin = num;
+      else if (key.includes("ebitda") && key.includes("margin")) detail.financials.ebitda_margin = num;
+      else if (key.includes("debt") && key.includes("equity")) detail.financials.debt_to_equity = num;
+    }
+  } else {
+    // Try to extract standalone metrics even without a full table
+    const fin: IPOFinancials = {
+      revenue: [], profit: [], assets: [], expenses: [],
+      eps: null, nav: null, roe: null, roce: null,
+      pat_margin: null, ebitda_margin: null, debt_to_equity: null,
+    };
+    let hasAny = false;
+    for (const [key, val] of kvPairs) {
+      const num = parseNumber(val.replace(/%/g, ""));
+      if (num === null) continue;
+      if (key.includes("eps")) { fin.eps = num; hasAny = true; }
+      else if (key === "nav" || (key.includes("nav") && !key.includes("name"))) { fin.nav = num; hasAny = true; }
+      else if (key.includes("roe") || key.includes("ronw")) { fin.roe = num; hasAny = true; }
+      else if (key.includes("roce")) { fin.roce = num; hasAny = true; }
+      else if (key.includes("pat") && key.includes("margin")) { fin.pat_margin = num; hasAny = true; }
+      else if (key.includes("ebitda") && key.includes("margin")) { fin.ebitda_margin = num; hasAny = true; }
+      else if (key.includes("debt") && key.includes("equity")) { fin.debt_to_equity = num; hasAny = true; }
+    }
+    if (hasAny) detail.financials = fin;
+  }
+
+  // Parse peer comparison table
+  for (const table of tables) {
+    const tLower = table.toLowerCase();
+    if (tLower.includes("peer") || (tLower.includes("company") && tLower.includes("eps") && tLower.includes("p/e"))) {
+      detail.peers = parsePeerTable(table);
+      if (detail.peers.length > 0) break;
+    }
+  }
+
+  // Parse company description - look for first substantial paragraph
+  const pTags = html.match(/<p[^>]*>([\s\S]*?)<\/p>/gi) || [];
+  for (const p of pTags) {
+    const text = extractText(p);
+    if (text.length > 80 && !text.toLowerCase().includes("cookie") && !text.toLowerCase().includes("disclaimer")) {
+      detail.company_description = text.slice(0, 500);
+      break;
+    }
+  }
+
+  return detail;
+}
+
+function parseFinancialTable(tableHtml: string): IPOFinancials | null {
+  const fin: IPOFinancials = {
+    revenue: [], profit: [], assets: [], expenses: [],
+    eps: null, nav: null, roe: null, roce: null,
+    pat_margin: null, ebitda_margin: null, debt_to_equity: null,
+  };
+
+  const rows = tableHtml.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi);
+  if (!rows || rows.length < 2) return null;
+
+  // First row should be headers with period names (FY23, FY24, etc.)
+  const headerCells = rows[0].match(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi) || [];
+  const periods: string[] = [];
+  for (let j = 1; j < headerCells.length; j++) {
+    periods.push(extractText(headerCells[j]));
+  }
+
+  if (periods.length === 0) return null;
+
+  for (let i = 1; i < rows.length; i++) {
+    const cells = rows[i].match(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi);
+    if (!cells || cells.length < 2) continue;
+
+    const label = extractText(cells[0]).toLowerCase();
+    const values: { period: string; value: number }[] = [];
+
+    for (let j = 1; j < cells.length && j - 1 < periods.length; j++) {
+      const num = parseNumber(extractText(cells[j]));
+      if (num !== null) {
+        values.push({ period: periods[j - 1], value: num });
+      }
+    }
+
+    if (values.length === 0) continue;
+
+    if (label.includes("revenue") || label.includes("income") && !label.includes("net")) {
+      fin.revenue = values;
+    } else if (label.includes("pat") || label.includes("profit after") || label.includes("net profit")) {
+      fin.profit = values;
+    } else if (label.includes("asset") || label.includes("total asset")) {
+      fin.assets = values;
+    } else if (label.includes("expense")) {
+      fin.expenses = values;
+    }
+  }
+
+  return fin.revenue.length > 0 || fin.profit.length > 0 ? fin : null;
+}
+
+function parsePeerTable(tableHtml: string): IPOPeerComparison[] {
+  const peers: IPOPeerComparison[] = [];
+  const rows = tableHtml.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi);
+  if (!rows || rows.length < 2) return [];
+
+  // Determine column mapping from header
+  const headerCells = rows[0].match(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi) || [];
+  const colMap: Record<string, number> = {};
+  for (let j = 0; j < headerCells.length; j++) {
+    const h = extractText(headerCells[j]).toLowerCase();
+    if (h.includes("company") || h.includes("name")) colMap.name = j;
+    else if (h.includes("eps")) colMap.eps = j;
+    else if (h.includes("p/e") || h.includes("pe")) colMap.pe = j;
+    else if (h.includes("ronw") || h.includes("roe")) colMap.ronw = j;
+    else if (h.includes("nav")) colMap.nav = j;
+  }
+
+  if (colMap.name === undefined) colMap.name = 0;
+
+  for (let i = 1; i < rows.length; i++) {
+    const cells = rows[i].match(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi);
+    if (!cells || cells.length < 2) continue;
+
+    const name = extractText(cells[colMap.name] || "");
+    if (!name || name.toLowerCase().includes("company")) continue;
+
+    peers.push({
+      name,
+      eps: colMap.eps !== undefined ? parseNumber(extractText(cells[colMap.eps] || "")) : null,
+      pe: colMap.pe !== undefined ? parseNumber(extractText(cells[colMap.pe] || "")) : null,
+      ronw: colMap.ronw !== undefined ? parseNumber(extractText(cells[colMap.ronw] || "").replace(/%/g, "")) : null,
+      nav: colMap.nav !== undefined ? parseNumber(extractText(cells[colMap.nav] || "")) : null,
+    });
+  }
+
+  return peers;
+}
+
+// ── IPOWatch Detail Fetcher ──────────────────────────────────────────────
+
+export async function fetchIPODetail(detailUrl: string): Promise<IPODetailData | null> {
+  return cached<IPODetailData | null>(`ipo_detail:${detailUrl}`, DETAIL_CACHE_TTL, async () => {
+    try {
+      const fullUrl = detailUrl.startsWith("http") ? detailUrl : `https://ipowatch.in${detailUrl}`;
+      const res = await fetch(fullUrl, { headers: HEADERS });
+      if (!res.ok) return null;
+      const html = await res.text();
+      const data = parseIPODetailHTML(html);
+      data.detail_url = fullUrl;
+      return data;
+    } catch {
+      return null;
+    }
+  });
+}
+
+// ── InvestorGain Scraper ─────────────────────────────────────────────────
 
 async function scrapeInvestorGain(): Promise<LiveIPO[]> {
   const url = "https://www.investorgain.com/report/live-ipo-gmp/331/";
@@ -170,7 +429,6 @@ async function scrapeInvestorGain(): Promise<LiveIPO[]> {
 
 export function parseInvestorGainHTML(html: string): LiveIPO[] {
   const results: LiveIPO[] = [];
-
   const tableMatch = html.match(/<table[^>]*>[\s\S]*?<\/table>/gi);
   if (!tableMatch) return [];
 
@@ -185,15 +443,11 @@ export function parseInvestorGainHTML(html: string): LiveIPO[] {
       const cells = row.match(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi);
       if (!cells || cells.length < 4) continue;
 
-      const extractText = (cell: string) =>
-        cell.replace(/<[^>]+>/g, "").replace(/&[^;]+;/g, " ").replace(/\s+/g, " ").trim();
-
       const name = extractText(cells[0]);
       if (!name || name.toLowerCase().includes("ipo") && name.toLowerCase().includes("name")) continue;
 
       const priceText = extractText(cells[1] || "");
       const gmpText = extractText(cells[2] || "");
-
       const price = parseNumber(priceText);
       const gmp = parseNumber(gmpText);
 
@@ -209,6 +463,7 @@ export function parseInvestorGainHTML(html: string): LiveIPO[] {
         listing_date: null,
         status: "upcoming",
         ipo_type: null,
+        detail_url: null,
         is_live: true,
       });
     }
@@ -216,13 +471,15 @@ export function parseInvestorGainHTML(html: string): LiveIPO[] {
   return results;
 }
 
+// ── Merge Logic ──────────────────────────────────────────────────────────
+
 function normalizeName(name: string): string {
   return name.toLowerCase().replace(/\s*(limited|ltd|ipo|industries|india|international)\s*/g, "").replace(/\s+/g, " ").trim();
 }
 
 /**
- * Fetch from BOTH sources, merge: ipowatch provides dates/type/status,
- * investorgain provides better GMP. Merge by fuzzy name match.
+ * Fetch from BOTH sources, merge: ipowatch provides dates/type/status/detail links,
+ * investorgain provides GMP data. Merge by fuzzy name match.
  */
 export async function fetchLiveIPOData(): Promise<LiveIPO[]> {
   return cached<LiveIPO[]>(CACHE_KEY, CACHE_TTL, async () => {
@@ -232,12 +489,9 @@ export async function fetchLiveIPOData(): Promise<LiveIPO[]> {
     ]);
 
     if (watchData.length === 0 && gainData.length === 0) return [];
-
-    // If only one source available, return it
     if (watchData.length === 0) return gainData;
     if (gainData.length === 0) return watchData;
 
-    // Merge: start with ipowatch (has dates/type/status), enrich GMP from investorgain
     const gainByName = new Map<string, LiveIPO>();
     for (const g of gainData) {
       gainByName.set(normalizeName(g.company_name), g);
@@ -248,7 +502,6 @@ export async function fetchLiveIPOData(): Promise<LiveIPO[]> {
 
     for (const w of watchData) {
       const wNorm = normalizeName(w.company_name);
-      // Find match in investorgain
       let bestMatch: LiveIPO | null = null;
       for (const [gNorm, g] of gainByName) {
         if (wNorm.includes(gNorm) || gNorm.includes(wNorm) || wNorm === gNorm) {
@@ -259,7 +512,6 @@ export async function fetchLiveIPOData(): Promise<LiveIPO[]> {
       }
 
       if (bestMatch) {
-        // Use ipowatch data but prefer investorgain GMP if available
         merged.push({
           ...w,
           gmp: bestMatch.gmp ?? w.gmp,
@@ -273,18 +525,17 @@ export async function fetchLiveIPOData(): Promise<LiveIPO[]> {
       }
     }
 
-    // Add any investorgain-only entries
     for (const [gNorm, g] of gainByName) {
-      if (!usedGainNames.has(gNorm)) {
-        merged.push(g);
-      }
+      if (!usedGainNames.has(gNorm)) merged.push(g);
     }
 
     return merged;
   });
 }
 
-export function liveIPOToEntry(live: LiveIPO, index: number): IPOEntry & { is_live: boolean; ipo_type: string | null } {
+// ── Entry Conversion ─────────────────────────────────────────────────────
+
+export function liveIPOToEntry(live: LiveIPO, index: number): IPOEntry & { is_live: boolean; ipo_type: string | null; detail_url: string | null } {
   return {
     id: -(index + 1),
     company_name: live.company_name,
@@ -295,6 +546,7 @@ export function liveIPOToEntry(live: LiveIPO, index: number): IPOEntry & { is_li
     open_date: live.open_date,
     close_date: live.close_date,
     listing_date: live.listing_date,
+    allotment_date: null,
     status: live.status,
     gmp: live.gmp,
     subscription_retail: null,
@@ -310,5 +562,6 @@ export function liveIPOToEntry(live: LiveIPO, index: number): IPOEntry & { is_li
     updated_at: new Date().toISOString(),
     is_live: true,
     ipo_type: live.ipo_type,
+    detail_url: live.detail_url,
   };
 }

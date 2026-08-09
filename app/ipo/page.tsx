@@ -6,12 +6,14 @@ interface IPOEntry {
   id: number; company_name: string; symbol: string | null; issue_size: number | null;
   price_band_low: number | null; price_band_high: number | null;
   open_date: string | null; close_date: string | null; listing_date: string | null;
+  allotment_date: string | null;
   status: string; gmp: number | null; subscription_retail: number | null;
   subscription_hni: number | null; subscription_qib: number | null;
   listing_price: number | null; current_price: number | null;
   notes: string; ai_summary: string;
   is_live?: boolean;
   ipo_type?: string | null;
+  detail_url?: string | null;
 }
 
 interface IPOAnalysis {
@@ -19,6 +21,31 @@ interface IPOAnalysis {
   total_subscription: number | null; allotment_probability: number | null;
   risk_factors: string[]; strengths: string[]; valuation_assessment: string;
   ai_verdict: string; ai_reasoning: string;
+}
+
+interface IPOPeerComparison {
+  name: string; eps: number | null; pe: number | null; ronw: number | null; nav: number | null;
+}
+
+interface IPOFinancials {
+  revenue: { period: string; value: number }[];
+  profit: { period: string; value: number }[];
+  assets: { period: string; value: number }[];
+  expenses: { period: string; value: number }[];
+  eps: number | null; nav: number | null; roe: number | null; roce: number | null;
+  pat_margin: number | null; ebitda_margin: number | null; debt_to_equity: number | null;
+}
+
+interface IPODetailData {
+  company_name: string; detail_url: string | null;
+  open_date: string | null; close_date: string | null; allotment_date: string | null; listing_date: string | null;
+  lot_size: number | null; min_amount: number | null; issue_size: number | null;
+  fresh_issue: string | null; offer_for_sale: string | null; listing_at: string | null;
+  registrar: string | null; lead_managers: string | null;
+  promoter_holding_pre: number | null; promoter_holding_post: number | null;
+  qib_allocation: number | null; nii_allocation: number | null; retail_allocation: number | null;
+  use_of_proceeds: string[]; company_description: string | null;
+  financials: IPOFinancials | null; peers: IPOPeerComparison[];
 }
 
 interface Dashboard {
@@ -47,32 +74,6 @@ function filterByBoard(ipos: IPOEntry[], board: BoardFilter): IPOEntry[] {
   });
 }
 
-function estimateAllotmentDate(closeDate: string | null): string | null {
-  if (!closeDate) return null;
-  const d = new Date(closeDate);
-  if (isNaN(d.getTime())) return null;
-  let businessDays = 0;
-  while (businessDays < 6) {
-    d.setDate(d.getDate() + 1);
-    const day = d.getDay();
-    if (day !== 0 && day !== 6) businessDays++;
-  }
-  return d.toISOString().split("T")[0];
-}
-
-function estimateListingDate(closeDate: string | null): string | null {
-  if (!closeDate) return null;
-  const d = new Date(closeDate);
-  if (isNaN(d.getTime())) return null;
-  let businessDays = 0;
-  while (businessDays < 8) {
-    d.setDate(d.getDate() + 1);
-    const day = d.getDay();
-    if (day !== 0 && day !== 6) businessDays++;
-  }
-  return d.toISOString().split("T")[0];
-}
-
 function formatDate(dateStr: string | null): string {
   if (!dateStr) return "TBA";
   try {
@@ -81,6 +82,11 @@ function formatDate(dateStr: string | null): string {
   } catch {
     return dateStr;
   }
+}
+
+function formatCr(val: number): string {
+  if (val >= 100) return `₹${val.toFixed(0)} Cr`;
+  return `₹${val.toFixed(2)} Cr`;
 }
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
@@ -99,6 +105,7 @@ export default function IPOPage() {
   const [boardFilter, setBoardFilter] = useState<BoardFilter>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [details, setDetails] = useState<Record<string, { data: IPODetailData | null; loading: boolean; error: boolean }>>({});
   const [form, setForm] = useState({ company_name: "", symbol: "", issue_size: "", price_band_low: "", price_band_high: "", open_date: "", close_date: "", status: "upcoming", gmp: "", notes: "", ipo_type: "Mainboard" });
 
   const loadDashboard = useCallback(async () => {
@@ -149,13 +156,28 @@ export default function IPOPage() {
     loadDashboard();
   }
 
-  function toggleExpand(cardKey: string) {
-    setExpandedId(expandedId === cardKey ? null : cardKey);
+  async function loadDetail(cardKey: string, detailUrl: string | null | undefined) {
+    if (!detailUrl || details[cardKey]?.loading) return;
+    setDetails(prev => ({ ...prev, [cardKey]: { data: null, loading: true, error: false } }));
+    try {
+      const res = await fetch(`/api/ipo?action=detail&url=${encodeURIComponent(detailUrl)}`);
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      setDetails(prev => ({ ...prev, [cardKey]: { data, loading: false, error: false } }));
+    } catch {
+      setDetails(prev => ({ ...prev, [cardKey]: { data: null, loading: false, error: true } }));
+    }
   }
 
-  function getAllIPOs(): IPOEntry[] {
-    if (!dashboard) return [];
-    return [...dashboard.open, ...dashboard.upcoming, ...(dashboard.closed || []), ...dashboard.recently_listed];
+  function toggleExpand(cardKey: string, detailUrl: string | null | undefined) {
+    if (expandedId === cardKey) {
+      setExpandedId(null);
+    } else {
+      setExpandedId(cardKey);
+      if (detailUrl && !details[cardKey]) {
+        loadDetail(cardKey, detailUrl);
+      }
+    }
   }
 
   function getFilteredIPOs(): { title: string; ipos: IPOEntry[]; color: string }[] {
@@ -166,7 +188,6 @@ export default function IPOPage() {
       { title: "Closed (Allotment Pending)", ipos: dashboard.closed || [], color: "text-orange-400", status: "closed" },
       { title: "Recently Listed", ipos: dashboard.recently_listed, color: "text-emerald-400", status: "listed" },
     ];
-
     return sections
       .filter(s => statusFilter === "all" || s.status === statusFilter)
       .map(s => ({ ...s, ipos: filterByBoard(s.ipos, boardFilter) }))
@@ -184,9 +205,18 @@ export default function IPOPage() {
         <span className={`${color} ${bgColor} font-semibold text-xs px-2 py-0.5 rounded-md`}>
           GMP: {sign}{"₹"}{gmp}
         </span>
-        {pct !== null && (
-          <span className={`${color} text-[10px]`}>({sign}{pct}%)</span>
-        )}
+        {pct !== null && <span className={`${color} text-[10px]`}>({sign}{pct}%)</span>}
+      </div>
+    );
+  }
+
+  function renderMetricCard(label: string, value: string | number | null, suffix?: string, colorClass?: string) {
+    return (
+      <div className="bg-white dark:bg-[#131b30] rounded-lg p-2.5 text-center border border-slate-200 dark:border-slate-700/40">
+        <div className="text-[10px] text-slate-500">{label}</div>
+        <div className={`text-xs font-bold ${colorClass || "text-slate-900 dark:text-white"}`}>
+          {value !== null && value !== undefined ? `${value}${suffix || ""}` : "—"}
+        </div>
       </div>
     );
   }
@@ -197,35 +227,27 @@ export default function IPOPage() {
     const cardKey = `${isLive ? "live" : "db"}-${ipo.id}`;
     const isExpanded = expandedId === cardKey;
     const statusCfg = STATUS_CONFIG[ipo.status] || STATUS_CONFIG.upcoming;
-    const allotmentDate = estimateAllotmentDate(ipo.close_date);
-    const estListingDate = ipo.listing_date || estimateListingDate(ipo.close_date);
-    const hasDates = ipo.open_date || ipo.close_date;
+    const detailUrl = (ipo as any).detail_url as string | null;
+    const det = details[cardKey];
+    const d = det?.data;
+    const hasDates = ipo.open_date || ipo.close_date || d?.open_date;
+
+    const openDate = d?.open_date || ipo.open_date;
+    const closeDate = d?.close_date || ipo.close_date;
+    const allotmentDate = d?.allotment_date || ipo.allotment_date;
+    const listingDate = d?.listing_date || ipo.listing_date;
 
     return (
       <div key={cardKey} className="bg-white dark:bg-[#0f1729] rounded-xl border border-slate-200 dark:border-slate-700/60 overflow-hidden shadow-sm">
-        {/* Card Header - Clickable */}
-        <div
-          className="p-4 cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors"
-          onClick={() => toggleExpand(cardKey)}
-        >
-          {/* Row 1: Name + Badges */}
+        {/* Card Header */}
+        <div className="p-4 cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors" onClick={() => toggleExpand(cardKey, detailUrl)}>
           <div className="flex items-start justify-between gap-2">
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-semibold text-sm text-slate-900 dark:text-white truncate">{ipo.company_name}</span>
-                <span className={`text-[9px] px-1.5 py-0.5 rounded-full border font-semibold uppercase tracking-wider ${statusCfg.bg} ${statusCfg.color}`}>
-                  {statusCfg.label}
-                </span>
-                {isLive && (
-                  <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-semibold uppercase tracking-wider animate-pulse">
-                    Live
-                  </span>
-                )}
-                {board !== "unknown" && (
-                  <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-semibold uppercase tracking-wider ${board === "sme" ? "bg-purple-500/15 text-purple-400 border border-purple-500/30" : "bg-sky-500/15 text-sky-400 border border-sky-500/30"}`}>
-                    {board === "sme" ? "SME" : "Mainboard"}
-                  </span>
-                )}
+                <span className={`text-[9px] px-1.5 py-0.5 rounded-full border font-semibold uppercase tracking-wider ${statusCfg.bg} ${statusCfg.color}`}>{statusCfg.label}</span>
+                {isLive && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-semibold uppercase tracking-wider animate-pulse">Live</span>}
+                {board !== "unknown" && <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-semibold uppercase tracking-wider ${board === "sme" ? "bg-purple-500/15 text-purple-400 border border-purple-500/30" : "bg-sky-500/15 text-sky-400 border border-sky-500/30"}`}>{board === "sme" ? "SME" : "Mainboard"}</span>}
               </div>
               {ipo.symbol && <div className="text-[10px] text-amber-500 dark:text-amber-400 mt-0.5">{ipo.symbol}</div>}
             </div>
@@ -242,77 +264,49 @@ export default function IPOPage() {
             </div>
           </div>
 
-          {/* Row 2: Price + Issue Size + GMP */}
           <div className="flex items-center gap-3 mt-2 flex-wrap">
-            {ipo.price_band_high && (
-              <span className="text-xs text-slate-600 dark:text-slate-400">
-                {"₹"}{ipo.price_band_low}{ipo.price_band_low !== ipo.price_band_high ? ` – ₹${ipo.price_band_high}` : ""}
-              </span>
-            )}
+            {ipo.price_band_high && <span className="text-xs text-slate-600 dark:text-slate-400">{"₹"}{ipo.price_band_low}{ipo.price_band_low !== ipo.price_band_high ? ` – ₹${ipo.price_band_high}` : ""}</span>}
             {ipo.issue_size && <span className="text-xs text-slate-500">{"₹"}{ipo.issue_size} Cr</span>}
             {renderGMP(ipo.gmp, ipo.price_band_high)}
           </div>
 
-          {/* Row 3: Dates inline */}
-          {hasDates ? (
+          {(openDate || closeDate) ? (
             <div className="flex flex-wrap gap-x-4 gap-y-0.5 mt-2">
-              {ipo.open_date && (
-                <span className="text-[11px]">
-                  <span className="text-slate-500">Open:</span>{" "}
-                  <span className="text-slate-300 font-medium">{formatDate(ipo.open_date)}</span>
-                </span>
-              )}
-              {ipo.close_date && ipo.close_date !== ipo.open_date && (
-                <span className="text-[11px]">
-                  <span className="text-slate-500">Close:</span>{" "}
-                  <span className="text-slate-300 font-medium">{formatDate(ipo.close_date)}</span>
-                </span>
-              )}
-              {allotmentDate && (
-                <span className="text-[11px]">
-                  <span className="text-slate-500">Allotment:</span>{" "}
-                  <span className="text-amber-400 font-medium">{formatDate(allotmentDate)}</span>
-                  <span className="text-slate-600 text-[9px] ml-0.5">(est)</span>
-                </span>
-              )}
-              {estListingDate && (
-                <span className="text-[11px]">
-                  <span className="text-slate-500">Listing:</span>{" "}
-                  <span className={`font-medium ${ipo.listing_date ? "text-green-400" : "text-amber-400"}`}>{formatDate(estListingDate)}</span>
-                  {!ipo.listing_date && <span className="text-slate-600 text-[9px] ml-0.5">(est)</span>}
-                </span>
-              )}
+              {openDate && <span className="text-[11px]"><span className="text-slate-500">Open:</span> <span className="text-slate-700 dark:text-slate-300 font-medium">{formatDate(openDate)}</span></span>}
+              {closeDate && closeDate !== openDate && <span className="text-[11px]"><span className="text-slate-500">Close:</span> <span className="text-slate-700 dark:text-slate-300 font-medium">{formatDate(closeDate)}</span></span>}
+              {allotmentDate && <span className="text-[11px]"><span className="text-slate-500">Allotment:</span> <span className="text-amber-500 dark:text-amber-400 font-medium">{formatDate(allotmentDate)}</span></span>}
+              {listingDate && <span className="text-[11px]"><span className="text-slate-500">Listing:</span> <span className="text-green-600 dark:text-green-400 font-medium">{formatDate(listingDate)}</span></span>}
             </div>
           ) : (
-            <div className="text-[11px] text-slate-600 mt-2">Dates not yet announced</div>
+            <div className="text-[11px] text-slate-500 mt-2">Dates not yet announced</div>
           )}
-
           {ipo.ai_summary && <div className="text-[10px] text-slate-500 mt-1.5">{ipo.ai_summary}</div>}
         </div>
 
-        {/* Expanded Detail Panel */}
+        {/* Expanded Detail */}
         {isExpanded && (
-          <div className="border-t border-slate-200 dark:border-slate-700/60 bg-slate-50 dark:bg-[#0a0f1e] p-4 space-y-4">
-            {/* Visual Timeline */}
-            {hasDates && (
+          <div className="border-t border-slate-200 dark:border-slate-700/60 bg-slate-50 dark:bg-[#0a0f1e] p-4 space-y-5">
+            {det?.loading && <div className="text-xs text-slate-500 animate-pulse py-4 text-center">Loading company details, financials &amp; peer comparison...</div>}
+            {det?.error && !det.data && <div className="text-xs text-slate-500 py-2">Could not load details from ipowatch.in</div>}
+            {!detailUrl && !det && <div className="text-xs text-slate-500 py-2">Detail page not available for this IPO</div>}
+
+            {/* Timeline */}
+            {(openDate || closeDate || allotmentDate || listingDate) && (
               <div>
                 <h4 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-3">IPO Timeline</h4>
                 <div className="flex items-center gap-0 overflow-x-auto pb-1">
                   {[
-                    { label: "Open", date: ipo.open_date, color: "bg-blue-500", est: false },
-                    { label: "Close", date: ipo.close_date, color: "bg-orange-500", est: false },
-                    { label: "Allotment", date: allotmentDate, color: "bg-amber-500", est: true },
-                    { label: "Listing", date: ipo.listing_date || estListingDate, color: "bg-green-500", est: !ipo.listing_date },
+                    { label: "Open", date: openDate, color: "bg-blue-500" },
+                    { label: "Close", date: closeDate, color: "bg-orange-500" },
+                    { label: "Allotment", date: allotmentDate, color: "bg-amber-500" },
+                    { label: "Listing", date: listingDate, color: "bg-green-500" },
                   ].map((step, i) => (
                     <div key={step.label} className="flex items-center">
                       {i > 0 && <div className="w-8 h-[2px] bg-slate-300 dark:bg-slate-700 flex-shrink-0" />}
                       <div className="flex flex-col items-center flex-shrink-0 min-w-[72px]">
-                        <div className={`w-2.5 h-2.5 rounded-full ${step.color} ${!step.date ? "opacity-25" : ""} ring-2 ring-offset-1 ring-offset-slate-50 dark:ring-offset-[#0a0f1e] ${step.date ? "ring-" + step.color.replace("bg-", "") + "/30" : "ring-transparent"}`} />
-                        <span className="text-[10px] font-medium text-slate-400 mt-1">{step.label}</span>
-                        <span className="text-[9px] text-slate-500">
-                          {step.date ? formatDate(step.date) : "TBA"}
-                        </span>
-                        {step.date && step.est && <span className="text-[8px] text-slate-600">(estimated)</span>}
+                        <div className={`w-2.5 h-2.5 rounded-full ${step.color} ${!step.date ? "opacity-25" : ""}`} />
+                        <span className="text-[10px] font-medium text-slate-500 mt-1">{step.label}</span>
+                        <span className="text-[9px] text-slate-400">{step.date ? formatDate(step.date) : "TBA"}</span>
                       </div>
                     </div>
                   ))}
@@ -320,21 +314,182 @@ export default function IPOPage() {
               </div>
             )}
 
-            {/* Subscription Data */}
+            {/* IPO Details Grid */}
+            {d && (
+              <div>
+                <h4 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-2">IPO Details</h4>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {renderMetricCard("Lot Size", d.lot_size, " shares")}
+                  {renderMetricCard("Min Amount", d.min_amount ? `₹${d.min_amount.toLocaleString()}` : null)}
+                  {renderMetricCard("Issue Size", d.issue_size ? `₹${d.issue_size} Cr` : (ipo.issue_size ? `₹${ipo.issue_size} Cr` : null))}
+                  {renderMetricCard("Listing At", d.listing_at)}
+                </div>
+                {(d.fresh_issue || d.offer_for_sale) && (
+                  <div className="grid grid-cols-2 gap-2 mt-2">
+                    {d.fresh_issue && renderMetricCard("Fresh Issue", d.fresh_issue)}
+                    {d.offer_for_sale && renderMetricCard("Offer for Sale", d.offer_for_sale)}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Investor Allocation */}
+            {d && (d.qib_allocation || d.nii_allocation || d.retail_allocation) && (
+              <div>
+                <h4 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-2">Investor Allocation</h4>
+                <div className="grid grid-cols-3 gap-2">
+                  {renderMetricCard("QIB", d.qib_allocation, "%")}
+                  {renderMetricCard("NII/HNI", d.nii_allocation, "%")}
+                  {renderMetricCard("Retail", d.retail_allocation, "%")}
+                </div>
+              </div>
+            )}
+
+            {/* Promoter Holding */}
+            {d && (d.promoter_holding_pre || d.promoter_holding_post) && (
+              <div>
+                <h4 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-2">Promoter Holding</h4>
+                <div className="grid grid-cols-2 gap-2">
+                  {renderMetricCard("Pre-IPO", d.promoter_holding_pre, "%")}
+                  {renderMetricCard("Post-IPO", d.promoter_holding_post, "%")}
+                </div>
+              </div>
+            )}
+
+            {/* Financials */}
+            {d?.financials && (
+              <div>
+                <h4 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-2">Financial Performance</h4>
+
+                {/* Key Metrics */}
+                {(d.financials.eps || d.financials.roe || d.financials.roce || d.financials.pat_margin) && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+                    {d.financials.eps !== null && renderMetricCard("EPS", `₹${d.financials.eps}`)}
+                    {d.financials.roe !== null && renderMetricCard("ROE", d.financials.roe, "%", d.financials.roe > 15 ? "text-green-500" : undefined)}
+                    {d.financials.roce !== null && renderMetricCard("ROCE", d.financials.roce, "%", d.financials.roce > 15 ? "text-green-500" : undefined)}
+                    {d.financials.nav !== null && renderMetricCard("NAV", `₹${d.financials.nav}`)}
+                    {d.financials.pat_margin !== null && renderMetricCard("PAT Margin", d.financials.pat_margin, "%")}
+                    {d.financials.ebitda_margin !== null && renderMetricCard("EBITDA Margin", d.financials.ebitda_margin, "%")}
+                    {d.financials.debt_to_equity !== null && renderMetricCard("Debt/Equity", d.financials.debt_to_equity, "", d.financials.debt_to_equity < 0.5 ? "text-green-500" : d.financials.debt_to_equity > 1 ? "text-red-400" : undefined)}
+                  </div>
+                )}
+
+                {/* Revenue & Profit Table */}
+                {(d.financials.revenue.length > 0 || d.financials.profit.length > 0) && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-slate-500 border-b border-slate-200 dark:border-slate-700/50">
+                          <th className="text-left py-1.5 pr-3 font-medium">Period</th>
+                          {d.financials.revenue.length > 0 && <th className="text-right py-1.5 px-2 font-medium">Revenue</th>}
+                          {d.financials.expenses.length > 0 && <th className="text-right py-1.5 px-2 font-medium">Expenses</th>}
+                          {d.financials.profit.length > 0 && <th className="text-right py-1.5 px-2 font-medium">PAT</th>}
+                          {d.financials.assets.length > 0 && <th className="text-right py-1.5 px-2 font-medium">Assets</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(d.financials.revenue.length > 0 ? d.financials.revenue : d.financials.profit).map((r, idx) => {
+                          const period = r.period;
+                          const rev = d.financials!.revenue.find(x => x.period === period);
+                          const exp = d.financials!.expenses.find(x => x.period === period);
+                          const pat = d.financials!.profit.find(x => x.period === period);
+                          const asset = d.financials!.assets.find(x => x.period === period);
+                          return (
+                            <tr key={period} className="border-b border-slate-100 dark:border-slate-800/50">
+                              <td className="py-1.5 pr-3 font-medium text-slate-700 dark:text-slate-300">{period}</td>
+                              {d.financials!.revenue.length > 0 && <td className="text-right py-1.5 px-2 text-slate-600 dark:text-slate-400">{rev ? formatCr(rev.value) : "—"}</td>}
+                              {d.financials!.expenses.length > 0 && <td className="text-right py-1.5 px-2 text-slate-600 dark:text-slate-400">{exp ? formatCr(exp.value) : "—"}</td>}
+                              {d.financials!.profit.length > 0 && (
+                                <td className={`text-right py-1.5 px-2 font-medium ${pat && pat.value > 0 ? "text-green-600 dark:text-green-400" : "text-red-500"}`}>
+                                  {pat ? formatCr(pat.value) : "—"}
+                                </td>
+                              )}
+                              {d.financials!.assets.length > 0 && <td className="text-right py-1.5 px-2 text-slate-600 dark:text-slate-400">{asset ? formatCr(asset.value) : "—"}</td>}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Peer Comparison */}
+            {d?.peers && d.peers.length > 0 && (
+              <div>
+                <h4 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-2">Peer Comparison</h4>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="text-slate-500 border-b border-slate-200 dark:border-slate-700/50">
+                        <th className="text-left py-1.5 pr-3 font-medium">Company</th>
+                        <th className="text-right py-1.5 px-2 font-medium">EPS</th>
+                        <th className="text-right py-1.5 px-2 font-medium">P/E</th>
+                        <th className="text-right py-1.5 px-2 font-medium">RoNW %</th>
+                        <th className="text-right py-1.5 px-2 font-medium">NAV</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {/* Show IPO company first if we have its data */}
+                      {d.financials?.eps && (
+                        <tr className="border-b border-slate-100 dark:border-slate-800/50 bg-amber-50 dark:bg-amber-500/5">
+                          <td className="py-1.5 pr-3 font-semibold text-amber-700 dark:text-amber-400">{ipo.company_name} (IPO)</td>
+                          <td className="text-right py-1.5 px-2 text-amber-700 dark:text-amber-400">{d.financials.eps ? `₹${d.financials.eps}` : "—"}</td>
+                          <td className="text-right py-1.5 px-2 text-amber-700 dark:text-amber-400">{d.financials.eps && ipo.price_band_high ? (ipo.price_band_high / d.financials.eps).toFixed(1) : "—"}</td>
+                          <td className="text-right py-1.5 px-2 text-amber-700 dark:text-amber-400">{d.financials.roe ? `${d.financials.roe}%` : "—"}</td>
+                          <td className="text-right py-1.5 px-2 text-amber-700 dark:text-amber-400">{d.financials.nav ? `₹${d.financials.nav}` : "—"}</td>
+                        </tr>
+                      )}
+                      {d.peers.map((p, i) => (
+                        <tr key={i} className="border-b border-slate-100 dark:border-slate-800/50">
+                          <td className="py-1.5 pr-3 font-medium text-slate-700 dark:text-slate-300">{p.name}</td>
+                          <td className="text-right py-1.5 px-2 text-slate-600 dark:text-slate-400">{p.eps !== null ? `₹${p.eps}` : "—"}</td>
+                          <td className="text-right py-1.5 px-2 text-slate-600 dark:text-slate-400">{p.pe !== null ? p.pe.toFixed(1) : "—"}</td>
+                          <td className="text-right py-1.5 px-2 text-slate-600 dark:text-slate-400">{p.ronw !== null ? `${p.ronw}%` : "—"}</td>
+                          <td className="text-right py-1.5 px-2 text-slate-600 dark:text-slate-400">{p.nav !== null ? `₹${p.nav}` : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Lead Managers / Registrar */}
+            {d && (d.registrar || d.lead_managers) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {d.lead_managers && (
+                  <div className="bg-white dark:bg-[#131b30] rounded-lg p-2.5 border border-slate-200 dark:border-slate-700/40">
+                    <div className="text-[10px] text-slate-500 mb-0.5">Lead Managers</div>
+                    <div className="text-xs text-slate-700 dark:text-slate-300">{d.lead_managers}</div>
+                  </div>
+                )}
+                {d.registrar && (
+                  <div className="bg-white dark:bg-[#131b30] rounded-lg p-2.5 border border-slate-200 dark:border-slate-700/40">
+                    <div className="text-[10px] text-slate-500 mb-0.5">Registrar</div>
+                    <div className="text-xs text-slate-700 dark:text-slate-300">{d.registrar}</div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Company Description */}
+            {d?.company_description && (
+              <div className="text-xs text-slate-600 dark:text-slate-400 bg-white dark:bg-[#131b30] rounded-lg p-3 border border-slate-200 dark:border-slate-700/40">
+                <div className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider mb-1">About Company</div>
+                {d.company_description}
+              </div>
+            )}
+
+            {/* Subscription if available */}
             {(ipo.subscription_retail || ipo.subscription_hni || ipo.subscription_qib) && (
               <div>
                 <h4 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-2">Subscription</h4>
                 <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { label: "Retail", val: ipo.subscription_retail },
-                    { label: "HNI", val: ipo.subscription_hni },
-                    { label: "QIB", val: ipo.subscription_qib },
-                  ].map(s => (
-                    <div key={s.label} className="bg-white dark:bg-[#131b30] rounded-lg p-2.5 text-center border border-slate-200 dark:border-slate-700/40">
-                      <div className="text-[10px] text-slate-500">{s.label}</div>
-                      <div className="text-sm font-bold text-slate-900 dark:text-white">{s.val ? `${s.val}x` : "—"}</div>
-                    </div>
-                  ))}
+                  {renderMetricCard("Retail", ipo.subscription_retail ? `${ipo.subscription_retail}x` : null)}
+                  {renderMetricCard("HNI", ipo.subscription_hni ? `${ipo.subscription_hni}x` : null)}
+                  {renderMetricCard("QIB", ipo.subscription_qib ? `${ipo.subscription_qib}x` : null)}
                 </div>
               </div>
             )}
@@ -346,49 +501,12 @@ export default function IPOPage() {
                 <div className="grid grid-cols-2 gap-2">
                   {ipo.listing_price && ipo.price_band_high && (() => {
                     const gainPct = ((ipo.listing_price! - ipo.price_band_high) / ipo.price_band_high * 100);
-                    return (
-                      <div className="bg-white dark:bg-[#131b30] rounded-lg p-2.5 text-center border border-slate-200 dark:border-slate-700/40">
-                        <div className="text-[10px] text-slate-500">Listing Price</div>
-                        <div className="text-sm font-bold text-slate-900 dark:text-white">{"₹"}{ipo.listing_price}</div>
-                        <div className={`text-[10px] font-semibold ${gainPct >= 0 ? "text-green-400" : "text-red-400"}`}>
-                          {gainPct >= 0 ? "+" : ""}{gainPct.toFixed(1)}%
-                        </div>
-                      </div>
-                    );
+                    return renderMetricCard("Listing Price", `₹${ipo.listing_price}`, ` (${gainPct >= 0 ? "+" : ""}${gainPct.toFixed(1)}%)`, gainPct >= 0 ? "text-green-500" : "text-red-400");
                   })()}
-                  {ipo.current_price && (
-                    <div className="bg-white dark:bg-[#131b30] rounded-lg p-2.5 text-center border border-slate-200 dark:border-slate-700/40">
-                      <div className="text-[10px] text-slate-500">Current Price</div>
-                      <div className="text-sm font-bold text-slate-900 dark:text-white">{"₹"}{ipo.current_price}</div>
-                    </div>
-                  )}
+                  {ipo.current_price && renderMetricCard("Current Price", `₹${ipo.current_price}`)}
                 </div>
               </div>
             )}
-
-            {/* Key Info */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="bg-white dark:bg-[#131b30] rounded-lg p-2.5 text-center border border-slate-200 dark:border-slate-700/40">
-                <div className="text-[10px] text-slate-500">Price Band</div>
-                <div className="text-xs font-bold text-slate-900 dark:text-white">
-                  {ipo.price_band_high ? `₹${ipo.price_band_low}${ipo.price_band_low !== ipo.price_band_high ? ` – ₹${ipo.price_band_high}` : ""}` : "—"}
-                </div>
-              </div>
-              <div className="bg-white dark:bg-[#131b30] rounded-lg p-2.5 text-center border border-slate-200 dark:border-slate-700/40">
-                <div className="text-[10px] text-slate-500">Issue Size</div>
-                <div className="text-xs font-bold text-slate-900 dark:text-white">{ipo.issue_size ? `₹${ipo.issue_size} Cr` : "—"}</div>
-              </div>
-              <div className="bg-white dark:bg-[#131b30] rounded-lg p-2.5 text-center border border-slate-200 dark:border-slate-700/40">
-                <div className="text-[10px] text-slate-500">GMP</div>
-                <div className={`text-xs font-bold ${ipo.gmp && ipo.gmp > 0 ? "text-green-400" : ipo.gmp && ipo.gmp < 0 ? "text-red-400" : "text-slate-400"}`}>
-                  {ipo.gmp !== null ? `${ipo.gmp > 0 ? "+" : ""}₹${ipo.gmp}` : "—"}
-                </div>
-              </div>
-              <div className="bg-white dark:bg-[#131b30] rounded-lg p-2.5 text-center border border-slate-200 dark:border-slate-700/40">
-                <div className="text-[10px] text-slate-500">Type</div>
-                <div className="text-xs font-bold text-slate-900 dark:text-white">{board !== "unknown" ? (board === "sme" ? "SME" : "Mainboard") : "—"}</div>
-              </div>
-            </div>
           </div>
         )}
       </div>
@@ -396,7 +514,7 @@ export default function IPOPage() {
   }
 
   const sections = getFilteredIPOs();
-  const allIPOs = getAllIPOs();
+  const allIPOs = dashboard ? [...dashboard.open, ...dashboard.upcoming, ...(dashboard.closed || []), ...dashboard.recently_listed] : [];
   const statusCounts = {
     all: allIPOs.length,
     open: dashboard?.open.length || 0,
@@ -407,21 +525,17 @@ export default function IPOPage() {
 
   return (
     <main className="max-w-5xl mx-auto px-4 py-8">
-      {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">IPO Intelligence</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Track, analyze &amp; manage IPO investments
-            {dashboard?.live_count ? ` — ${dashboard.live_count} live IPOs` : ""}
+            Track, analyze &amp; manage IPOs — click any card for financials, peer comparison &amp; full details
+            {dashboard?.live_count ? ` — ${dashboard.live_count} live` : ""}
           </p>
         </div>
         <div className="flex gap-2">
-          <button
-            onClick={refreshGMP}
-            disabled={refreshing}
-            className="bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-900 dark:text-white font-medium px-4 py-2 rounded-xl text-sm flex items-center gap-2"
-          >
+          <button onClick={refreshGMP} disabled={refreshing}
+            className="bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-900 dark:text-white font-medium px-4 py-2 rounded-xl text-sm flex items-center gap-2">
             <span className={refreshing ? "animate-spin inline-block" : ""}>&#x21bb;</span>
             {refreshing ? "Refreshing..." : "Refresh"}
           </button>
@@ -429,31 +543,25 @@ export default function IPOPage() {
         </div>
       </div>
 
-      {/* Status Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-1 mb-3 bg-slate-100 dark:bg-slate-800/50 rounded-xl p-1 w-fit">
-        {(["all", "open", "upcoming", "closed", "listed"] as StatusFilter[]).map(tab => (
-          <button
-            key={tab}
-            onClick={() => setStatusFilter(tab)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${statusFilter === tab ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"}`}
-          >
-            {tab === "all" ? "All" : tab.charAt(0).toUpperCase() + tab.slice(1)}
-            {statusCounts[tab] > 0 && <span className="ml-1 text-[10px] text-slate-400">({statusCounts[tab]})</span>}
-          </button>
-        ))}
-      </div>
-
-      {/* Board Filter */}
-      <div className="flex items-center gap-1 mb-6 bg-slate-100 dark:bg-slate-800/50 rounded-xl p-1 w-fit">
-        {(["all", "mainboard", "sme"] as BoardFilter[]).map(tab => (
-          <button
-            key={tab}
-            onClick={() => setBoardFilter(tab)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${boardFilter === tab ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"}`}
-          >
-            {tab === "all" ? "All Types" : tab === "mainboard" ? "Mainboard" : "SME"}
-          </button>
-        ))}
+      {/* Filters */}
+      <div className="flex flex-wrap gap-2 mb-6">
+        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/50 rounded-xl p-1">
+          {(["all", "open", "upcoming", "closed", "listed"] as StatusFilter[]).map(tab => (
+            <button key={tab} onClick={() => setStatusFilter(tab)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${statusFilter === tab ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"}`}>
+              {tab === "all" ? "All" : tab.charAt(0).toUpperCase() + tab.slice(1)}
+              {statusCounts[tab] > 0 && <span className="ml-1 text-[10px] text-slate-400">({statusCounts[tab]})</span>}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/50 rounded-xl p-1">
+          {(["all", "mainboard", "sme"] as BoardFilter[]).map(tab => (
+            <button key={tab} onClick={() => setBoardFilter(tab)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${boardFilter === tab ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"}`}>
+              {tab === "all" ? "All Types" : tab === "mainboard" ? "Mainboard" : "SME"}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Add IPO Form */}
@@ -464,17 +572,11 @@ export default function IPOPage() {
             <input value={form.company_name} onChange={e => setForm({ ...form, company_name: e.target.value })} placeholder="Company name *" className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm" />
             <input value={form.symbol} onChange={e => setForm({ ...form, symbol: e.target.value })} placeholder="Symbol" className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm" />
             <input value={form.issue_size} onChange={e => setForm({ ...form, issue_size: e.target.value })} placeholder="Issue size (Cr)" type="number" className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm" />
-            <input value={form.price_band_low} onChange={e => setForm({ ...form, price_band_low: e.target.value })} placeholder="Price band low" type="number" className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm" />
-            <input value={form.price_band_high} onChange={e => setForm({ ...form, price_band_high: e.target.value })} placeholder="Price band high" type="number" className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm" />
+            <input value={form.price_band_low} onChange={e => setForm({ ...form, price_band_low: e.target.value })} placeholder="Price low" type="number" className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm" />
+            <input value={form.price_band_high} onChange={e => setForm({ ...form, price_band_high: e.target.value })} placeholder="Price high" type="number" className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm" />
             <input value={form.gmp} onChange={e => setForm({ ...form, gmp: e.target.value })} placeholder="GMP" type="number" className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm" />
-            <div>
-              <label className="text-[10px] text-slate-500 block mb-0.5">Open Date</label>
-              <input value={form.open_date} onChange={e => setForm({ ...form, open_date: e.target.value })} type="date" className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm w-full" />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-500 block mb-0.5">Close Date</label>
-              <input value={form.close_date} onChange={e => setForm({ ...form, close_date: e.target.value })} type="date" className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm w-full" />
-            </div>
+            <div><label className="text-[10px] text-slate-500 block mb-0.5">Open Date</label><input value={form.open_date} onChange={e => setForm({ ...form, open_date: e.target.value })} type="date" className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm w-full" /></div>
+            <div><label className="text-[10px] text-slate-500 block mb-0.5">Close Date</label><input value={form.close_date} onChange={e => setForm({ ...form, close_date: e.target.value })} type="date" className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm w-full" /></div>
             <select value={form.status} onChange={e => setForm({ ...form, status: e.target.value })} className="px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b30] text-slate-900 dark:text-slate-100 rounded-xl text-sm">
               {["upcoming", "open", "closed", "listed"].map(s => <option key={s} value={s}>{s}</option>)}
             </select>
@@ -495,19 +597,19 @@ export default function IPOPage() {
         <div className="mb-6 bg-white dark:bg-[#0f1729] rounded-xl border border-slate-200 dark:border-slate-700/60 p-6">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="font-semibold text-slate-900 dark:text-white">{analysis.entry.company_name} — Analysis</h3>
+              <h3 className="font-semibold text-slate-900 dark:text-white">{analysis.entry.company_name}</h3>
               <p className="text-xs text-slate-500">{analysis.valuation_assessment}</p>
             </div>
             <div className="flex items-center gap-3">
-              <span className={`text-sm font-bold px-3 py-1 rounded-xl ${analysis.ai_verdict === "subscribe" ? "bg-green-500/15 text-green-400" : analysis.ai_verdict === "avoid" ? "bg-red-500/15 text-red-400" : "bg-yellow-500/15 text-yellow-400"}`}>{analysis.ai_verdict.toUpperCase()}</span>
+              <span className={`text-sm font-bold px-3 py-1 rounded-xl ${analysis.ai_verdict === "subscribe" ? "bg-green-500/15 text-green-500" : analysis.ai_verdict === "avoid" ? "bg-red-500/15 text-red-400" : "bg-yellow-500/15 text-yellow-500"}`}>{analysis.ai_verdict.toUpperCase()}</span>
               <button onClick={() => setAnalysis(null)} className="text-xs text-slate-400 hover:text-slate-600">Close</button>
             </div>
           </div>
           <p className="text-sm text-slate-600 dark:text-slate-300 mb-4">{analysis.ai_reasoning}</p>
           <div className="grid grid-cols-3 gap-3 mb-4">
-            {analysis.listing_gain_pct !== null && <div className="bg-slate-100 dark:bg-[#131b30] rounded-xl p-3 text-center"><div className={`text-lg font-bold ${analysis.listing_gain_pct >= 0 ? "text-green-400" : "text-red-400"}`}>{analysis.listing_gain_pct.toFixed(1)}%</div><div className="text-[10px] text-slate-500">Listing Gain</div></div>}
-            {analysis.total_subscription !== null && <div className="bg-slate-100 dark:bg-[#131b30] rounded-xl p-3 text-center"><div className="text-lg font-bold text-amber-500">{analysis.total_subscription}x</div><div className="text-[10px] text-slate-500">Subscription</div></div>}
-            {analysis.allotment_probability !== null && <div className="bg-slate-100 dark:bg-[#131b30] rounded-xl p-3 text-center"><div className="text-lg font-bold text-amber-500">{analysis.allotment_probability}%</div><div className="text-[10px] text-slate-500">Allotment Prob</div></div>}
+            {analysis.listing_gain_pct !== null && renderMetricCard("Listing Gain", `${analysis.listing_gain_pct.toFixed(1)}%`, "", analysis.listing_gain_pct >= 0 ? "text-green-500" : "text-red-400")}
+            {analysis.total_subscription !== null && renderMetricCard("Subscription", `${analysis.total_subscription}x`)}
+            {analysis.allotment_probability !== null && renderMetricCard("Allotment Prob", `${analysis.allotment_probability}%`)}
           </div>
           <div className="grid grid-cols-2 gap-4">
             {analysis.strengths.length > 0 && <div><div className="text-xs font-semibold text-green-500 mb-1">Strengths</div>{analysis.strengths.map((s, i) => <div key={i} className="text-xs text-slate-600 dark:text-slate-400">+ {s}</div>)}</div>}
@@ -516,37 +618,29 @@ export default function IPOPage() {
         </div>
       )}
 
-      {/* Loading */}
       {loading && <div className="text-center py-12 text-slate-500">Loading IPO dashboard...</div>}
 
-      {/* IPO Sections */}
       {dashboard && (
         <div className="space-y-6">
           {sections.map(section => (
             <div key={section.title}>
-              <h3 className={`font-semibold text-sm mb-3 ${section.color}`}>
-                {section.title} ({section.ipos.length})
-              </h3>
+              <h3 className={`font-semibold text-sm mb-3 ${section.color}`}>{section.title} ({section.ipos.length})</h3>
               <div className="space-y-2">{section.ipos.map(renderIPOCard)}</div>
             </div>
           ))}
           {sections.length === 0 && (
             <div className="text-center py-12 text-slate-500">
-              {allIPOs.length === 0
-                ? <>No IPOs tracked yet. Click &quot;Refresh&quot; to fetch live data, or add one manually.</>
-                : <>No IPOs match your current filters.</>
-              }
+              {allIPOs.length === 0 ? <>No IPOs tracked yet. Click &quot;Refresh&quot; to fetch live data.</> : <>No IPOs match your current filters.</>}
             </div>
           )}
         </div>
       )}
 
-      {/* Data Source Info */}
       <div className="mt-8 p-4 bg-slate-50 dark:bg-slate-800/30 rounded-xl border border-slate-200 dark:border-slate-700/40">
         <h4 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-2">Data Sources</h4>
         <div className="text-[11px] text-slate-500 space-y-0.5">
-          <div><span className="font-medium text-slate-600 dark:text-slate-400">GMP:</span> investorgain.com + ipowatch.in — refreshed every 30 min</div>
-          <div><span className="font-medium text-slate-600 dark:text-slate-400">Dates:</span> ipowatch.in (open/close); allotment &amp; listing dates estimated (~6-8 business days after close) when not available</div>
+          <div><span className="font-medium text-slate-600 dark:text-slate-400">GMP:</span> investorgain.com + ipowatch.in — merged, refreshed every 30 min</div>
+          <div><span className="font-medium text-slate-600 dark:text-slate-400">Details:</span> ipowatch.in individual IPO pages — financials, peer comparison, dates, lot size, allocation</div>
           <div><span className="font-medium text-slate-600 dark:text-slate-400">Note:</span> GMP is unofficial grey market data — may not reflect actual listing performance</div>
         </div>
       </div>

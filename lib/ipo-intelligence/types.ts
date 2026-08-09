@@ -10,6 +10,7 @@ export interface IPOEntry {
   open_date: string | null;
   close_date: string | null;
   listing_date: string | null;
+  allotment_date: string | null;
   status: IPOStatus;
   gmp: number | null;
   subscription_retail: number | null;
@@ -23,6 +24,54 @@ export interface IPOEntry {
   updated_at: string;
 }
 
+export interface IPOFinancials {
+  revenue: { period: string; value: number }[];
+  profit: { period: string; value: number }[];
+  assets: { period: string; value: number }[];
+  expenses: { period: string; value: number }[];
+  eps: number | null;
+  nav: number | null;
+  roe: number | null;
+  roce: number | null;
+  pat_margin: number | null;
+  ebitda_margin: number | null;
+  debt_to_equity: number | null;
+}
+
+export interface IPOPeerComparison {
+  name: string;
+  eps: number | null;
+  pe: number | null;
+  ronw: number | null;
+  nav: number | null;
+}
+
+export interface IPODetailData {
+  company_name: string;
+  detail_url: string | null;
+  open_date: string | null;
+  close_date: string | null;
+  allotment_date: string | null;
+  listing_date: string | null;
+  lot_size: number | null;
+  min_amount: number | null;
+  issue_size: number | null;
+  fresh_issue: string | null;
+  offer_for_sale: string | null;
+  listing_at: string | null;
+  registrar: string | null;
+  lead_managers: string | null;
+  promoter_holding_pre: number | null;
+  promoter_holding_post: number | null;
+  qib_allocation: number | null;
+  nii_allocation: number | null;
+  retail_allocation: number | null;
+  use_of_proceeds: string[];
+  company_description: string | null;
+  financials: IPOFinancials | null;
+  peers: IPOPeerComparison[];
+}
+
 export interface IPOAnalysis {
   entry: IPOEntry;
   listing_gain_pct: number | null;
@@ -32,7 +81,7 @@ export interface IPOAnalysis {
   risk_factors: string[];
   strengths: string[];
   valuation_assessment: string;
-  peer_comparison: { name: string; pe: number; market_cap: number }[];
+  peer_comparison: IPOPeerComparison[];
   ai_verdict: "subscribe" | "avoid" | "neutral";
   ai_reasoning: string;
 }
@@ -40,6 +89,7 @@ export interface IPOAnalysis {
 export interface IPODashboard {
   upcoming: IPOEntry[];
   open: IPOEntry[];
+  closed: IPOEntry[];
   recently_listed: IPOEntry[];
   performance_stats: {
     total_listed_ytd: number;

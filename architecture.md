@@ -62,7 +62,7 @@ manually.
 45. **Investment Journal** — CRUD, mood/confidence tracking, monthly reviews, behavior analysis
 46. **Dividend Intelligence** — Analysis, portfolio income, screener, calendar, reinvestment projection
 47. **Insider Activity Tracker** — Shareholding patterns, pledge data, signals (synthetic data)
-48. **IPO Intelligence** — Live GMP scraping (investorgain.com + ipowatch.in), SME/Mainboard classification
+48. **IPO Intelligence** — Dual-source scraping (investorgain.com GMP + ipowatch.in dates/details), detail page financials/peer comparison, SME/Mainboard classification, ticker autocomplete across all pages
 49. **Strategy Builder** — Visual rule builder, save, run against 50-stock universe
 50. **AI Portfolio Analysis** — Analyzer, allocation (HHI), risk, insights, opportunities, alerts, summary
 51. **Performance Analytics** — Metrics, calibration, diagnostics, factor analysis, confidence intervals
@@ -110,8 +110,8 @@ manually.
 | Google Gemini | Sentiment analysis, AI chat/copilot, report enhancement | `GEMINI_API_KEY` |
 | Groq | LLM fallback | `GROQ_API_KEY` (optional) |
 | Telegram Bot API | Push notifications on signal changes | Optional tokens |
-| investorgain.com | Live IPO GMP data (primary) | Web scraping |
-| ipowatch.in | IPO data fallback, SME/Mainboard classification | Web scraping |
+| investorgain.com | Live IPO GMP data | Web scraping |
+| ipowatch.in | IPO dates, type, status, detail pages (financials, peer comparison, valuations) | Web scraping |
 | Turso/libSQL | Application database | `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` |
 
 ## Pages (42 pages)
@@ -165,7 +165,7 @@ manually.
 | `/journal` | Investment Journal | `lib/investment-journal/` | CRUD entries, mood/confidence tracking, AI summary |
 | `/dividends` | Dividend Intelligence | `lib/dividend-intelligence/` | Analysis, portfolio income, screener, calendar |
 | `/insider` | Insider Activity | `lib/insider-activity/` | Shareholding patterns, pledge data, signals |
-| `/ipo` | IPO Intelligence | `lib/ipo-intelligence/` | SME/Mainboard tabs, live GMP from investorgain.com/ipowatch.in |
+| `/ipo` | IPO Intelligence | `lib/ipo-intelligence/` | SME/Mainboard + status filters, live GMP, expandable cards with financials/peer comparison from ipowatch.in detail pages |
 | `/reports` | Report Generator | `lib/report-generator/` | 8 report types with section rendering |
 | `/strategy-builder` | Strategy Builder | `lib/strategy-builder/` | Visual rule builder, save, run, results |
 | `/compliance` | Tax Compliance | `lib/compliance/` | Capital gains, ITR 112A CSV, dividend income, tax-loss harvesting |
@@ -330,7 +330,7 @@ manually.
 | `lib/explainability/` | Recommendation explainer |
 | `lib/dividend-intelligence/` | Dividend analysis, screening, calendar, reinvestment projection |
 | `lib/insider-activity/` | Insider trading analysis (uses synthetic data — no free API) |
-| `lib/ipo-intelligence/` | IPO tracking + live scraping (investorgain.com primary, ipowatch.in fallback) |
+| `lib/ipo-intelligence/` | IPO tracking + dual-source scraping (investorgain.com GMP + ipowatch.in dates/details/financials), detail page parsing |
 | `lib/report-generator/` | Report generation (8 types) |
 | `lib/strategy-builder/` | Custom strategy CRUD + execution against 50-stock universe |
 | `lib/investment-journal/` | Journal CRUD + monthly reviews + behavior analysis |
@@ -441,7 +441,7 @@ manually.
 |------|---------|
 | `hooks/useStreamingSocket.ts` | React hook for WebSocket client: auto-connect/disconnect, subscribe/unsubscribe, exponential backoff reconnect (max 5), message callback |
 
-## Components (17)
+## Components (18)
 
 | Component | Purpose |
 |-----------|---------|
@@ -462,6 +462,7 @@ manually.
 | `Sparkline.tsx` | SVG sparkline for holding cards |
 | `TransactionSection.tsx` | Transaction table with BUY/SELL/DIVIDEND badges, add form, migration |
 | `LivePnL.tsx` | Portfolio P&L component with real-time price updates via WebSocket, flash animations on value changes |
+| `TickerAutocomplete.tsx` | Reusable ticker search dropdown with debounced `/api/markets/search`, keyboard nav, single/multi-ticker mode |
 
 ### Chat Components (`components/chat/`, 14 files)
 
@@ -687,6 +688,48 @@ Test framework: [Vitest](https://vitest.dev/) 4.x (`npm test` / `npm run test:wa
 ---
 
 ## Changelog
+
+### 2026-08-09 — IPO Detail Scraping, Ticker Autocomplete, Backtesting Fix
+
+**IPO Detail Page Scraping** (`lib/ipo-intelligence/scraper.ts`):
+- `parseIPODetailHTML(html)` — scrapes individual IPO detail pages from ipowatch.in
+- Extracts: all dates (open/close/allotment/listing), lot size, allocations (QIB/NII/Retail), promoter holding (pre/post IPO), registrar, lead managers, company description
+- `parseFinancialTable()` — parses revenue, PAT, assets, expenses across fiscal years
+- `parsePeerTable()` — parses peer comparison (EPS, P/E, RoNW, NAV)
+- Valuation metrics: EPS, NAV, ROE, ROCE, PAT margin, EBITDA margin, Debt/Equity
+- `fetchIPODetail(url)` — cached (1hr) fetcher for detail pages
+- Dual-source fetch: ipowatch.in (dates/type/status/detail URLs) + investorgain.com (GMP), merged by fuzzy name matching via `normalizeName()`
+
+**IPO Types** (`lib/ipo-intelligence/types.ts`):
+- New interfaces: `IPOFinancials`, `IPOPeerComparison`, `IPODetailData`
+- `IPOEntry` now includes `allotment_date` field
+- `IPODashboard` now includes `closed: IPOEntry[]` array
+
+**IPO API** (`app/api/ipo/route.ts`):
+- New `action=detail` endpoint: `GET /api/ipo?action=detail&url=<ipowatch-detail-url>`
+
+**IPO Page Rewrite** (`app/ipo/page.tsx`):
+- Status filter tabs: All / Open / Upcoming / Closed / Listed with counts
+- Board filter: All Types / Mainboard / SME
+- Expandable IPO cards with: IPO timeline visualization, all dates, lot size, allocations, promoter holding
+- On expand: fetches detail from `/api/ipo?action=detail&url=...` and renders financials table (Revenue/PAT/Assets/Expenses by FY), valuation metrics (EPS/ROE/ROCE/NAV/margins/D:E), peer comparison table with IPO company highlighted
+- Company description, lead managers, registrar displayed
+- Dark mode styling with proper colors
+
+**Ticker Autocomplete** (`components/TickerAutocomplete.tsx`):
+- Reusable component: debounced search (300ms) against `/api/markets/search`
+- Dropdown with keyboard navigation (ArrowUp/Down/Enter/Escape)
+- `multiple` prop for comma-separated multi-ticker input
+- Integrated into 10 pages: backtesting, insider, multi-agent, explain, earnings, reports, dividends, alerts, risk-management, news
+
+**Backtesting Fix** (`app/api/backtesting/route.ts`, `lib/markets.ts`, `lib/data-providers/`):
+- Root cause: Yahoo Finance `range=1y` returned ~252 bars but engine needs MIN_LOOKBACK(200) + 120 = 320 bars minimum
+- Fix: added optional `range` parameter to `fetchHistoryOHLCV()` and `MarketDataProvider.getHistoryOHLCV()`, backtesting API now uses `range=2y`
+
+**Files created**: `components/TickerAutocomplete.tsx`
+**Files modified**: `lib/ipo-intelligence/scraper.ts`, `lib/ipo-intelligence/types.ts`, `lib/ipo-intelligence/index.ts`, `app/api/ipo/route.ts`, `app/ipo/page.tsx`, `app/api/backtesting/route.ts`, `lib/markets.ts`, `lib/data-providers/provider.ts`, `lib/data-providers/yahoo-provider.ts`, `app/backtesting/page.tsx`, `app/insider/page.tsx`, `app/multi-agent/page.tsx`, `app/explain/page.tsx`, `app/earnings/page.tsx`, `app/reports/page.tsx`, `app/dividends/page.tsx`, `app/alerts/page.tsx`, `app/risk-management/page.tsx`, `app/news/page.tsx`, `architecture.md`
+
+---
 
 ### 2026-08-02 — Chart Patterns & Technical Analysis
 

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { addIPO, updateIPO, deleteIPO, getIPO, listIPOs, getIPODashboard, analyzeIPO, fetchLiveIPOs } from "../../../lib/ipo-intelligence";
+import { fetchIPODetail } from "../../../lib/ipo-intelligence/scraper";
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -9,7 +10,7 @@ export async function GET(req: Request) {
   const live = searchParams.get("live");
 
   if (action === "dashboard") {
-    const includeLive = live !== "false"; // include live by default
+    const includeLive = live !== "false";
     const dashboard = await getIPODashboard(includeLive);
     return NextResponse.json(dashboard);
   }
@@ -17,6 +18,14 @@ export async function GET(req: Request) {
   if (action === "live") {
     const liveIPOs = await fetchLiveIPOs();
     return NextResponse.json({ ipos: liveIPOs, count: liveIPOs.length });
+  }
+
+  if (action === "detail") {
+    const url = searchParams.get("url");
+    if (!url) return NextResponse.json({ error: "url parameter required" }, { status: 400 });
+    const detail = await fetchIPODetail(url);
+    if (!detail) return NextResponse.json({ error: "Could not fetch IPO detail" }, { status: 404 });
+    return NextResponse.json(detail);
   }
 
   if (action === "analyze" && id) {
