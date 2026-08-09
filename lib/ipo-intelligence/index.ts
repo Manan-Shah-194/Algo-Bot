@@ -89,7 +89,7 @@ function mergeIPOs(dbIPOs: IPOEntry[], liveIPOs: (IPOEntry & { is_live: boolean 
   return [...dbIPOs, ...uniqueLive];
 }
 
-export async function getIPODashboard(includeLive = true): Promise<IPODashboard & { live_count?: number }> {
+export async function getIPODashboard(includeLive = true): Promise<IPODashboard & { live_count?: number; closed: (IPOEntry & { is_live?: boolean })[] }> {
   await ensureTables();
   const dbIPOs = await listIPOs();
   const liveIPOs = includeLive ? await fetchLiveIPOs() : [];
@@ -97,6 +97,7 @@ export async function getIPODashboard(includeLive = true): Promise<IPODashboard 
 
   const upcoming = allIPOs.filter(i => i.status === "upcoming");
   const open = allIPOs.filter(i => i.status === "open");
+  const closed = allIPOs.filter(i => i.status === "closed");
   const recentlyListed = allIPOs.filter(i => i.status === "listed").slice(0, 10);
   const liveCount = liveIPOs.length;
 
@@ -114,6 +115,7 @@ export async function getIPODashboard(includeLive = true): Promise<IPODashboard 
   return {
     upcoming,
     open,
+    closed,
     recently_listed: recentlyListed,
     live_count: liveCount,
     performance_stats: {

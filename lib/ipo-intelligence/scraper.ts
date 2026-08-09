@@ -12,12 +12,12 @@ export interface LiveIPO {
   close_date: string | null;
   listing_date: string | null;
   status: IPOStatus;
-  ipo_type: string | null; // Mainboard / SME
+  ipo_type: string | null;
   is_live: true;
 }
 
 const CACHE_KEY = "live_ipo_gmp";
-const CACHE_TTL = 30 * 60 * 1000; // 30 minutes
+const CACHE_TTL = 30 * 60 * 1000;
 
 const HEADERS = {
   "User-Agent":
@@ -26,14 +26,10 @@ const HEADERS = {
   "Accept-Language": "en-US,en;q=0.9",
 };
 
-/**
- * Parse a date string like "Jul 28 – Jul 30, 2025" or "Jul 28, 2025" into ISO dates.
- */
 function parseDateRange(raw: string): { open: string | null; close: string | null } {
   if (!raw || !raw.trim()) return { open: null, close: null };
   const cleaned = raw.replace(/\s+/g, " ").trim();
 
-  // Try "Mon DD – Mon DD, YYYY" or "Mon DD – Mon DD YYYY"
   const rangeMatch = cleaned.match(
     /([A-Za-z]+)\s+(\d{1,2})\s*[–\-]\s*([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})/
   );
@@ -44,11 +40,19 @@ function parseDateRange(raw: string): { open: string | null; close: string | nul
     return { open, close };
   }
 
-  // Try single date "Mon DD, YYYY"
   const singleMatch = cleaned.match(/([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})/);
   if (singleMatch) {
     const d = tryParseDate(cleaned);
     return { open: d, close: d };
+  }
+
+  // Try DD Mon YYYY or DD-Mon-YYYY format
+  const ddMonMatch = cleaned.match(/(\d{1,2})\s*[–\-]\s*(\d{1,2})\s+([A-Za-z]+),?\s*(\d{4})/);
+  if (ddMonMatch) {
+    const [, d1, d2, mon, y] = ddMonMatch;
+    const open = tryParseDate(`${mon} ${d1}, ${y}`);
+    const close = tryParseDate(`${mon} ${d2}, ${y}`);
+    return { open, close };
   }
 
   return { open: null, close: null };
@@ -78,7 +82,6 @@ function inferStatus(statusText: string, openDate: string | null, closeDate: str
   if (lower.includes("closed") || lower.includes("close")) return "closed";
   if (lower.includes("listed") || lower.includes("list")) return "listed";
 
-  // Infer from dates
   if (openDate && closeDate) {
     const now = new Date();
     const open = new Date(openDate);
@@ -90,9 +93,6 @@ function inferStatus(statusText: string, openDate: string | null, closeDate: str
   return "upcoming";
 }
 
-/**
- * Scrape IPO GMP data from ipowatch.in
- */
 async function scrapeIPOWatch(): Promise<LiveIPO[]> {
   const url = "https://ipowatch.in/ipo-grey-market-premium-latest-ipo-gmp/";
   const res = await fetch(url, { headers: HEADERS });
@@ -104,19 +104,15 @@ async function scrapeIPOWatch(): Promise<LiveIPO[]> {
 export function parseIPOWatchHTML(html: string): LiveIPO[] {
   const results: LiveIPO[] = [];
 
-  // Find table rows - look for <tr> tags containing IPO data
-  // The table has columns: IPO Name, IPO GMP, Trend, Price Band, Est. Listing, Date, Type, Status, Last Updated
   const tableMatch = html.match(/<table[^>]*>[\s\S]*?<\/table>/gi);
   if (!tableMatch) return [];
 
-  // Find the GMP table (usually the largest/first table with IPO data)
   for (const table of tableMatch) {
     if (!table.toLowerCase().includes("gmp") && !table.toLowerCase().includes("ipo")) continue;
 
     const rows = table.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi);
     if (!rows || rows.length < 2) continue;
 
-    // Skip header row
     for (let i = 1; i < rows.length; i++) {
       const row = rows[i];
       const cells = row.match(/<td[^>]*>([\s\S]*?)<\/td>/gi);
@@ -137,9 +133,7 @@ export function parseIPOWatchHTML(html: string): LiveIPO[] {
 
       const gmp = parseNumber(gmpText);
       const priceHigh = parseNumber(priceBandText);
-      const estListing = parseNumber(estListingText);
 
-      // Extract percentage from est listing like "₹250 (10%)"
       let gainPct: number | null = null;
       const pctMatch = estListingText.match(/\(([+-]?\d+(?:\.\d+)?)%?\)/);
       if (pctMatch) gainPct = parseFloat(pctMatch[1]);
@@ -149,10 +143,10 @@ export function parseIPOWatchHTML(html: string): LiveIPO[] {
 
       results.push({
         company_name: name.replace(/\s*IPO$/i, "").trim(),
-        price_band_low: priceHigh, // ipowatch typically shows single price
+        price_band_low: priceHigh,
         price_band_high: priceHigh,
         gmp,
-        estimated_listing: estListing,
+        estimated_listing: priceHigh && gmp ? priceHigh + gmp : null,
         listing_gain_pct: gainPct,
         open_date: open,
         close_date: close,
@@ -166,9 +160,6 @@ export function parseIPOWatchHTML(html: string): LiveIPO[] {
   return results;
 }
 
-/**
- * Scrape IPO GMP data from investorgain.com (primary source)
- */
 async function scrapeInvestorGain(): Promise<LiveIPO[]> {
   const url = "https://www.investorgain.com/report/live-ipo-gmp/331/";
   const res = await fetch(url, { headers: HEADERS });
@@ -184,7 +175,6 @@ export function parseInvestorGainHTML(html: string): LiveIPO[] {
   if (!tableMatch) return [];
 
   for (const table of tableMatch) {
-    // Look for a table that contains GMP-related headers
     if (!table.toLowerCase().includes("gmp") && !table.toLowerCase().includes("ipo")) continue;
 
     const rows = table.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi);
@@ -201,7 +191,6 @@ export function parseInvestorGainHTML(html: string): LiveIPO[] {
       const name = extractText(cells[0]);
       if (!name || name.toLowerCase().includes("ipo") && name.toLowerCase().includes("name")) continue;
 
-      // investorgain layout: IPO, Price, GMP, Est Listing, ...
       const priceText = extractText(cells[1] || "");
       const gmpText = extractText(cells[2] || "");
 
@@ -227,30 +216,74 @@ export function parseInvestorGainHTML(html: string): LiveIPO[] {
   return results;
 }
 
-/**
- * Fetch live IPO data with caching. Tries investorgain first, falls back to ipowatch.
- */
-export async function fetchLiveIPOData(): Promise<LiveIPO[]> {
-  return cached<LiveIPO[]>(CACHE_KEY, CACHE_TTL, async () => {
-    try {
-      const data = await scrapeInvestorGain();
-      if (data.length > 0) return data;
-    } catch {
-      // fall through to backup
-    }
-    try {
-      const data = await scrapeIPOWatch();
-      if (data.length > 0) return data;
-    } catch {
-      // fall through
-    }
-    return [];
-  });
+function normalizeName(name: string): string {
+  return name.toLowerCase().replace(/\s*(limited|ltd|ipo|industries|india|international)\s*/g, "").replace(/\s+/g, " ").trim();
 }
 
 /**
- * Convert a LiveIPO to an IPOEntry-compatible shape (with negative id to distinguish from DB entries).
+ * Fetch from BOTH sources, merge: ipowatch provides dates/type/status,
+ * investorgain provides better GMP. Merge by fuzzy name match.
  */
+export async function fetchLiveIPOData(): Promise<LiveIPO[]> {
+  return cached<LiveIPO[]>(CACHE_KEY, CACHE_TTL, async () => {
+    const [watchData, gainData] = await Promise.all([
+      scrapeIPOWatch().catch(() => [] as LiveIPO[]),
+      scrapeInvestorGain().catch(() => [] as LiveIPO[]),
+    ]);
+
+    if (watchData.length === 0 && gainData.length === 0) return [];
+
+    // If only one source available, return it
+    if (watchData.length === 0) return gainData;
+    if (gainData.length === 0) return watchData;
+
+    // Merge: start with ipowatch (has dates/type/status), enrich GMP from investorgain
+    const gainByName = new Map<string, LiveIPO>();
+    for (const g of gainData) {
+      gainByName.set(normalizeName(g.company_name), g);
+    }
+
+    const merged: LiveIPO[] = [];
+    const usedGainNames = new Set<string>();
+
+    for (const w of watchData) {
+      const wNorm = normalizeName(w.company_name);
+      // Find match in investorgain
+      let bestMatch: LiveIPO | null = null;
+      for (const [gNorm, g] of gainByName) {
+        if (wNorm.includes(gNorm) || gNorm.includes(wNorm) || wNorm === gNorm) {
+          bestMatch = g;
+          usedGainNames.add(gNorm);
+          break;
+        }
+      }
+
+      if (bestMatch) {
+        // Use ipowatch data but prefer investorgain GMP if available
+        merged.push({
+          ...w,
+          gmp: bestMatch.gmp ?? w.gmp,
+          estimated_listing: bestMatch.estimated_listing ?? w.estimated_listing,
+          listing_gain_pct: bestMatch.listing_gain_pct ?? w.listing_gain_pct,
+          price_band_low: w.price_band_low ?? bestMatch.price_band_low,
+          price_band_high: w.price_band_high ?? bestMatch.price_band_high,
+        });
+      } else {
+        merged.push(w);
+      }
+    }
+
+    // Add any investorgain-only entries
+    for (const [gNorm, g] of gainByName) {
+      if (!usedGainNames.has(gNorm)) {
+        merged.push(g);
+      }
+    }
+
+    return merged;
+  });
+}
+
 export function liveIPOToEntry(live: LiveIPO, index: number): IPOEntry & { is_live: boolean; ipo_type: string | null } {
   return {
     id: -(index + 1),
