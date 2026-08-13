@@ -14,6 +14,7 @@ export interface LiveIPO {
   status: IPOStatus;
   ipo_type: string | null;
   detail_url: string | null;
+  issue_size: number | null;
   is_live: true;
 }
 
@@ -115,10 +116,20 @@ function inferStatus(statusText: string, openDate: string | null, closeDate: str
 
 async function scrapeIPOWatch(): Promise<LiveIPO[]> {
   const url = "https://ipowatch.in/ipo-grey-market-premium-latest-ipo-gmp/";
-  const res = await fetch(url, { headers: HEADERS });
-  if (!res.ok) return [];
-  const html = await res.text();
-  return parseIPOWatchHTML(html);
+  try {
+    const res = await fetch(url, { headers: HEADERS });
+    if (!res.ok) {
+      console.warn(`ipowatch.in returned ${res.status}: ${res.statusText}`);
+      return [];
+    }
+    const html = await res.text();
+    const ipos = parseIPOWatchHTML(html);
+    console.log(`ipowatch.in scraped: ${ipos.length} IPOs`);
+    return ipos;
+  } catch (e: any) {
+    console.error("ipowatch.in scrape failed:", e.message);
+    return [];
+  }
 }
 
 export function parseIPOWatchHTML(html: string): LiveIPO[] {
@@ -171,6 +182,7 @@ export function parseIPOWatchHTML(html: string): LiveIPO[] {
         status,
         ipo_type: typeText,
         detail_url: detailUrl,
+        issue_size: null,
         is_live: true,
       });
     }
@@ -425,17 +437,32 @@ function parsePeerTable(tableHtml: string): IPOPeerComparison[] {
 
 export async function fetchIPODetail(detailUrl: string): Promise<IPODetailData | null> {
   return cached<IPODetailData | null>(`ipo_detail:${detailUrl}`, DETAIL_CACHE_TTL, async () => {
-    try {
-      const fullUrl = detailUrl.startsWith("http") ? detailUrl : `https://ipowatch.in${detailUrl}`;
-      const res = await fetch(fullUrl, { headers: HEADERS });
-      if (!res.ok) return null;
-      const html = await res.text();
-      const data = parseIPODetailHTML(html);
-      data.detail_url = fullUrl;
-      return data;
-    } catch {
-      return null;
+    // Try the provided URL first
+    const urls: string[] = [];
+    if (detailUrl.startsWith("http")) {
+      urls.push(detailUrl);
+    } else if (detailUrl.startsWith("/")) {
+      urls.push(`https://ipocentral.in${detailUrl}`, `https://ipowatch.in${detailUrl}`);
+    } else {
+      urls.push(`https://ipocentral.in/${detailUrl}`, `https://ipowatch.in/${detailUrl}`);
     }
+
+    for (const fullUrl of urls) {
+      try {
+        const res = await fetch(fullUrl, { headers: HEADERS });
+        if (!res.ok) continue;
+        const html = await res.text();
+        const data = parseIPODetailHTML(html);
+        data.detail_url = fullUrl;
+        // Check if we got meaningful data
+        if (data.lot_size || data.issue_size || data.open_date || data.financials) {
+          return data;
+        }
+      } catch {
+        continue;
+      }
+    }
+    return null;
   });
 }
 
@@ -443,10 +470,20 @@ export async function fetchIPODetail(detailUrl: string): Promise<IPODetailData |
 
 async function scrapeInvestorGain(): Promise<LiveIPO[]> {
   const url = "https://www.investorgain.com/report/live-ipo-gmp/331/";
-  const res = await fetch(url, { headers: HEADERS });
-  if (!res.ok) return [];
-  const html = await res.text();
-  return parseInvestorGainHTML(html);
+  try {
+    const res = await fetch(url, { headers: HEADERS });
+    if (!res.ok) {
+      console.warn(`investorgain.com returned ${res.status}: ${res.statusText}`);
+      return [];
+    }
+    const html = await res.text();
+    const ipos = parseInvestorGainHTML(html);
+    console.log(`investorgain.com scraped: ${ipos.length} IPOs`);
+    return ipos;
+  } catch (e: any) {
+    console.error("investorgain.com scrape failed:", e.message);
+    return [];
+  }
 }
 
 export function parseInvestorGainHTML(html: string): LiveIPO[] {
@@ -486,11 +523,107 @@ export function parseInvestorGainHTML(html: string): LiveIPO[] {
         status: "upcoming",
         ipo_type: null,
         detail_url: null,
+        issue_size: null,
         is_live: true,
       });
     }
   }
   return results;
+}
+
+// ── IPOCentral Scraper (Primary Source) ──────────────────────────────────
+
+function parseIPOCentralDate(raw: string): string | null {
+  if (!raw || raw.includes("Coming soon") || raw === "–") return null;
+  // "19 August 2026" or "August 19, 2026" etc
+  return parseSingleDate(raw.replace(/&#\d+;/g, " ").replace(/\s+/g, " ").trim());
+}
+
+function parseIPOCentralDateRange(raw: string): { open: string | null; close: string | null } {
+  if (!raw) return { open: null, close: null };
+  // "19 – 21 Aug" or "24 – 27 Aug" (no year in main table, assume current year)
+  const cleaned = raw.replace(/&#8211;/g, "–").replace(/\s+/g, " ").trim();
+  const m = cleaned.match(/(\d{1,2})\s*[–\-]\s*(\d{1,2})\s+([A-Za-z]+)/);
+  if (m) {
+    const year = new Date().getFullYear();
+    return {
+      open: tryParseDate(`${m[3]} ${m[1]}, ${year}`),
+      close: tryParseDate(`${m[3]} ${m[2]}, ${year}`),
+    };
+  }
+  return parseDateRange(cleaned);
+}
+
+function parseIPOCentralPriceBand(raw: string): { low: number | null; high: number | null } {
+  if (!raw || raw === "–" || raw === "—") return { low: null, high: null };
+  const cleaned = raw.replace(/&#8211;/g, "–").replace(/INR/gi, "").replace(/\s+/g, " ").trim();
+  const range = cleaned.match(/(\d[\d,.]*)\s*[–\-]\s*(\d[\d,.]*)/);
+  if (range) return { low: parseNumber(range[1]), high: parseNumber(range[2]) };
+  const single = parseNumber(cleaned);
+  return { low: single, high: single };
+}
+
+async function scrapeIPOCentral(): Promise<LiveIPO[]> {
+  const url = "https://ipocentral.in/";
+  try {
+    const res = await fetch(url, { headers: HEADERS });
+    if (!res.ok) {
+      console.warn(`ipocentral.in returned ${res.status}`);
+      return [];
+    }
+    const html = await res.text();
+    const results: LiveIPO[] = [];
+    const tables = html.match(/<table>[\s\S]*?<\/table>/gi) || [];
+
+    for (const table of tables) {
+      const firstRow = extractText(table.match(/<tr>([\s\S]*?)<\/tr>/)?.[0] || "").toLowerCase();
+      // Skip tables that aren't IPO listings
+      if (!firstRow.includes("ipo") || !firstRow.includes("date")) continue;
+      const isSME = firstRow.includes("sme");
+
+      const rows = table.match(/<tr>([\s\S]*?)<\/tr>/gi) || [];
+      for (let i = 1; i < rows.length; i++) {
+        const cells = rows[i].match(/<td[^>]*>([\s\S]*?)<\/td>/gi);
+        if (!cells || cells.length < 3) continue;
+
+        const nameHtml = cells[0];
+        const name = extractText(nameHtml).replace(/\s*IPO$/i, "").trim();
+        if (!name) continue;
+        const detailUrl = extractHref(nameHtml);
+        const dateText = extractText(cells[1]);
+        const priceText = extractText(cells[2]);
+        const sizeText = cells[3] ? extractText(cells[3]) : "";
+
+        const { open, close } = parseIPOCentralDateRange(dateText);
+        const { low, high } = parseIPOCentralPriceBand(priceText);
+        const issueSize = parseNumber(sizeText.replace(/crore[s]?/i, "").replace(/cr\.?/i, ""));
+        const status = inferStatus("", open, close);
+
+        results.push({
+          company_name: name,
+          price_band_low: low,
+          price_band_high: high,
+          gmp: null, // GMP comes from detail pages
+          estimated_listing: null,
+          listing_gain_pct: null,
+          open_date: open,
+          close_date: close,
+          listing_date: null,
+          status,
+          ipo_type: isSME ? "SME" : "Mainboard",
+          detail_url: detailUrl,
+          issue_size: issueSize,
+          is_live: true,
+        });
+      }
+    }
+
+    console.log(`ipocentral.in scraped: ${results.length} IPOs`);
+    return results;
+  } catch (e: any) {
+    console.error("ipocentral.in scrape failed:", e.message);
+    return [];
+  }
 }
 
 // ── Merge Logic ──────────────────────────────────────────────────────────
@@ -500,55 +633,71 @@ function normalizeName(name: string): string {
 }
 
 /**
- * Fetch from BOTH sources, merge: ipowatch provides dates/type/status/detail links,
- * investorgain provides GMP data. Merge by fuzzy name match.
+ * Fetch from multiple sources with fallback chain:
+ * 1. ipocentral.in (primary — server-rendered, dates/prices/detail URLs)
+ * 2. ipowatch.in (fallback — may be blocked by Cloudflare)
+ * 3. investorgain.com (fallback — client-rendered, may return empty)
  */
 export async function fetchLiveIPOData(): Promise<LiveIPO[]> {
   return cached<LiveIPO[]>(CACHE_KEY, CACHE_TTL, async () => {
-    const [watchData, gainData] = await Promise.all([
+    const [centralData, watchData, gainData] = await Promise.all([
+      scrapeIPOCentral().catch(() => [] as LiveIPO[]),
       scrapeIPOWatch().catch(() => [] as LiveIPO[]),
       scrapeInvestorGain().catch(() => [] as LiveIPO[]),
     ]);
 
-    if (watchData.length === 0 && gainData.length === 0) return [];
-    if (watchData.length === 0) return gainData;
-    if (gainData.length === 0) return watchData;
+    console.log(`IPO sources: central=${centralData.length}, watch=${watchData.length}, gain=${gainData.length}`);
 
-    const gainByName = new Map<string, LiveIPO>();
-    for (const g of gainData) {
-      gainByName.set(normalizeName(g.company_name), g);
+    // Start with the best available source
+    let primary = centralData.length > 0 ? centralData : watchData.length > 0 ? watchData : gainData;
+    if (primary.length === 0) return [];
+
+    // Merge GMP data from secondary sources
+    const secondaryByName = new Map<string, LiveIPO>();
+    for (const s of [...watchData, ...gainData]) {
+      const norm = normalizeName(s.company_name);
+      if (!secondaryByName.has(norm) || s.gmp !== null) {
+        secondaryByName.set(norm, s);
+      }
     }
 
     const merged: LiveIPO[] = [];
-    const usedGainNames = new Set<string>();
+    const usedNames = new Set<string>();
 
-    for (const w of watchData) {
-      const wNorm = normalizeName(w.company_name);
-      let bestMatch: LiveIPO | null = null;
-      for (const [gNorm, g] of gainByName) {
-        if (wNorm.includes(gNorm) || gNorm.includes(wNorm) || wNorm === gNorm) {
-          bestMatch = g;
-          usedGainNames.add(gNorm);
+    for (const p of primary) {
+      const pNorm = normalizeName(p.company_name);
+      usedNames.add(pNorm);
+
+      // Find matching secondary entry for GMP enrichment
+      let match: LiveIPO | null = null;
+      for (const [sNorm, s] of secondaryByName) {
+        if (pNorm.includes(sNorm) || sNorm.includes(pNorm) || pNorm === sNorm) {
+          match = s;
           break;
         }
       }
 
-      if (bestMatch) {
+      if (match) {
         merged.push({
-          ...w,
-          gmp: bestMatch.gmp ?? w.gmp,
-          estimated_listing: bestMatch.estimated_listing ?? w.estimated_listing,
-          listing_gain_pct: bestMatch.listing_gain_pct ?? w.listing_gain_pct,
-          price_band_low: w.price_band_low ?? bestMatch.price_band_low,
-          price_band_high: w.price_band_high ?? bestMatch.price_band_high,
+          ...p,
+          gmp: match.gmp ?? p.gmp,
+          estimated_listing: match.estimated_listing ?? p.estimated_listing,
+          listing_gain_pct: match.listing_gain_pct ?? p.listing_gain_pct,
+          price_band_low: p.price_band_low ?? match.price_band_low,
+          price_band_high: p.price_band_high ?? match.price_band_high,
         });
       } else {
-        merged.push(w);
+        merged.push(p);
       }
     }
 
-    for (const [gNorm, g] of gainByName) {
-      if (!usedGainNames.has(gNorm)) merged.push(g);
+    // Add any entries from secondary sources not in primary
+    for (const [sNorm, s] of secondaryByName) {
+      let found = false;
+      for (const n of usedNames) {
+        if (n.includes(sNorm) || sNorm.includes(n)) { found = true; break; }
+      }
+      if (!found) merged.push(s);
     }
 
     return merged;
@@ -562,7 +711,7 @@ export function liveIPOToEntry(live: LiveIPO, index: number): IPOEntry & { is_li
     id: -(index + 1),
     company_name: live.company_name,
     symbol: null,
-    issue_size: null,
+    issue_size: live.issue_size,
     price_band_low: live.price_band_low,
     price_band_high: live.price_band_high,
     open_date: live.open_date,

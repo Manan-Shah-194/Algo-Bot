@@ -74,8 +74,10 @@ export async function listIPOs(status?: IPOStatus): Promise<IPOEntry[]> {
 export async function fetchLiveIPOs(): Promise<(IPOEntry & { is_live: boolean })[]> {
   try {
     const liveData = await fetchLiveIPOData();
+    console.log(`Fetched ${liveData.length} live IPOs`);
     return liveData.map((l, i) => liveIPOToEntry(l, i));
-  } catch {
+  } catch (e: any) {
+    console.error("fetchLiveIPOs failed:", e.message);
     return [];
   }
 }

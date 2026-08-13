@@ -62,7 +62,7 @@ manually.
 45. **Investment Journal** — CRUD, mood/confidence tracking, monthly reviews, behavior analysis
 46. **Dividend Intelligence** — Analysis, portfolio income, screener, calendar, reinvestment projection
 47. **Insider Activity Tracker** — Shareholding patterns, pledge data, signals (synthetic data)
-48. **IPO Intelligence** — Dual-source scraping (investorgain.com GMP + ipowatch.in dates/details/lot size/allocations), detail page financials/peer comparison with robust HTML extraction, AI-powered subscribe/avoid analysis (Gemini), SME/Mainboard classification, ticker autocomplete, refresh-to-update GMP & details
+48. **IPO Intelligence** — Triple-source scraping with fallback chain (ipocentral.in primary → ipowatch.in → investorgain.com), detail page financials/peer comparison with robust HTML extraction, AI-powered subscribe/avoid analysis (Gemini), SME/Mainboard classification, ticker autocomplete, refresh-to-update GMP & details
 49. **Strategy Builder** — Visual rule builder, save, run against 50-stock universe
 50. **AI Portfolio Analysis** — Analyzer, allocation (HHI), risk, insights, opportunities, alerts, summary
 51. **Performance Analytics** — Metrics, calibration, diagnostics, factor analysis, confidence intervals
@@ -167,7 +167,7 @@ manually.
 | `/journal` | Investment Journal | `lib/investment-journal/` | CRUD entries, mood/confidence tracking, AI summary |
 | `/dividends` | Dividend Intelligence | `lib/dividend-intelligence/` | Analysis, portfolio income, screener, calendar |
 | `/insider` | Insider Activity | `lib/insider-activity/` | Shareholding patterns, pledge data, signals |
-| `/ipo` | IPO Intelligence | `lib/ipo-intelligence/` | SME/Mainboard + status filters, live GMP with refresh, expandable cards with lot size/allocations/financials/peer comparison from ipowatch.in detail pages |
+| `/ipo` | IPO Intelligence | `lib/ipo-intelligence/` | SME/Mainboard + status filters, live GMP with refresh, expandable cards with lot size/allocations/financials/peer comparison from ipocentral.in detail pages |
 | `/next-day-picks` | Tomorrow's Picks | `lib/next-day-picks/` | AI-powered next-day rally predictions from NSE bhavcopy, delivery %, bulk/block deals, FII/DII, candle patterns |
 | `/reports` | Report Generator | `lib/report-generator/` | 8 report types with section rendering |
 | `/strategy-builder` | Strategy Builder | `lib/strategy-builder/` | Visual rule builder, save, run, results |
@@ -694,26 +694,28 @@ Test framework: [Vitest](https://vitest.dev/) 4.x (`npm test` / `npm run test:wa
 
 ## Changelog
 
-### 2026-08-13 — IPO Detail Page Completeness & Refresh Functionality
+### 2026-08-13 — IPO Scraper Rewrite: ipocentral.in as Primary Source
 
-**IPO Detail Scraping Improvements** (`lib/ipo-intelligence/scraper.ts`):
-- Enhanced `parseIPODetailHTML()` with multi-strategy HTML parsing:
-  - Strategy 1: Table row extraction (label: value pairs in `<tr><td>` cells)
-  - Strategy 2: Div/span label-value pairs (data attributes)
-  - Strategy 3: Bold/strong label extraction (label followed by value)
-- Now successfully extracts: Lot Size, Min Amount, Issue Size, Listing At, and all other detail fields from various ipowatch.in HTML structures
-- Fixed missing field display — previously empty fields now populated from page scraping
+**Problem**: Both original IPO data sources broke — investorgain.com returns empty (client-rendered Next.js), ipowatch.in blocked by Cloudflare. IPO page showed "No IPOs tracked yet" even after refresh.
+
+**IPO Scraper Rewrite** (`lib/ipo-intelligence/scraper.ts`):
+- Added `scrapeIPOCentral()` — new primary data source (ipocentral.in, server-rendered HTML)
+  - Parses 3 main tables: Upcoming Mainboard, SME, Mega IPOs
+  - Extracts: company name, detail URL, dates, price band, issue size, SME/Mainboard type
+  - Date range parser handles ipocentral format ("19 – 21 Aug")
+- Added `issue_size` field to `LiveIPO` interface — flows through `liveIPOToEntry()`
+- Rewrote `fetchLiveIPOData()` with 3-source fallback chain: ipocentral.in → ipowatch.in → investorgain.com
+  - Primary source used for structure, secondary sources for GMP enrichment via fuzzy name matching
+- Updated `fetchIPODetail()` to try ipocentral.in URLs first, with fallback to ipowatch.in
+  - Returns first source that yields meaningful data (lot_size, issue_size, financials, or dates)
+- Enhanced `parseIPODetailHTML()` with multi-strategy HTML parsing (3 strategies for key-value extraction)
 
 **IPO Refresh Functionality** (`app/api/ipo/route.ts`, `lib/cache.ts`, `app/ipo/page.tsx`):
-- Added `clearCache(keyPrefix?)` function to cache module — clears specific or all cached entries
-- New `/api/ipo?action=refresh` endpoint:
-  - Clears all `ipo_*` prefixed cache entries
-  - Re-fetches live IPO data from investorgain.com and ipowatch.in
-  - Returns count of refreshed IPOs
-- Updated Refresh button click handler to call refresh action instead of just live fetch
-- GMP prices and IPO details now update on refresh with fresh data from sources
+- `clearCache(keyPrefix?)` clears specific or all cached entries
+- `/api/ipo?action=refresh` clears cache and re-fetches from all sources
+- Refresh button now calls refresh action instead of just live fetch
 
-**Files changed**: `lib/ipo-intelligence/scraper.ts`, `lib/cache.ts`, `app/api/ipo/route.ts`, `app/ipo/page.tsx`
+**Files changed**: `lib/ipo-intelligence/scraper.ts`, `lib/cache.ts`, `app/api/ipo/route.ts`, `app/ipo/page.tsx`, `architecture.md`
 
 ### 2026-08-11 — Next-Day Picks: Date-Aware Targeting, NSE Fetch Robustness
 

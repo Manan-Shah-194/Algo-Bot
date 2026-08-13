@@ -1,5 +1,6 @@
 import "./globals.css";
 import Navbar from "@/components/Navbar";
+import type { Viewport } from "next";
 
 export const metadata = {
   title: "Algo Bot — Stock Advisor",
@@ -9,6 +10,9 @@ export const metadata = {
     icon: "/icon.png",
     apple: "/icon.png",
   },
+};
+
+export const viewport: Viewport = {
   themeColor: "#0a1628",
 };
 

@@ -13,12 +13,30 @@ export async function GET(req: Request) {
   const refresh = searchParams.get("refresh");
 
   if (action === "refresh") {
-    // Clear all IPO-related caches
-    const cleared = clearCache("ipo_");
-    console.log(`Cleared ${cleared} IPO cache entries`);
-    // Re-fetch live data
+    clearCache("ipo_");
+    clearCache("live_ipo");
     const liveIPOs = await fetchLiveIPOs();
-    return NextResponse.json({ ok: true, refreshed: liveIPOs.length, cleared });
+    return NextResponse.json({ ok: true, refreshed: liveIPOs.length });
+  }
+
+  if (action === "test-scrape") {
+    const results: any = {};
+    const hdrs = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36", Accept: "text/html" };
+    // Check an ipocentral detail page for GMP and other data
+    try {
+      const res = await fetch("https://ipocentral.in/gaja-alternative-ipo-gmp-price-date-allotment/", { headers: hdrs });
+      const html = await res.text();
+      const tables = html.match(/<table[^>]*>[\s\S]*?<\/table>/gi) || [];
+      results.detailTableCount = tables.length;
+      results.detailTables = tables.map((t, i) => ({ index: i, preview: t.substring(0, 600) }));
+      // Search for GMP mention
+      const gmpMatch = html.match(/GMP[^<]{0,100}/gi);
+      results.gmpMentions = gmpMatch?.slice(0, 5);
+      // Search for lot size, subscription etc.
+      const lotMatch = html.match(/lot\s*size[^<]{0,100}/gi);
+      results.lotMentions = lotMatch?.slice(0, 3);
+    } catch (e: any) { results.error = e.message; }
+    return NextResponse.json(results);
   }
 
   if (action === "dashboard") {
