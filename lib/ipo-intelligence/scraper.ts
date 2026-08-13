@@ -197,7 +197,7 @@ export function parseIPODetailHTML(html: string): IPODetailData {
   // Extract key-value pairs from the page (typically in tables or definition lists)
   const kvPairs = new Map<string, string>();
 
-  // Match table rows with 2 cells (label: value)
+  // Strategy 1: Match table rows with 2 cells (label: value)
   const kvRows = html.match(/<tr[^>]*>\s*<t[dh][^>]*>[\s\S]*?<\/t[dh]>\s*<t[dh][^>]*>[\s\S]*?<\/t[dh]>\s*<\/tr>/gi) || [];
   for (const row of kvRows) {
     const cells = row.match(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi);
@@ -205,6 +205,28 @@ export function parseIPODetailHTML(html: string): IPODetailData {
       const key = extractText(cells[0]).toLowerCase();
       const val = extractText(cells[1]);
       if (key && val && val !== "-" && val !== "—") kvPairs.set(key, val);
+    }
+  }
+
+  // Strategy 2: Look for label-value pairs in divs/spans (data-label or similar attributes)
+  const labelValuePairs = html.match(/<(?:div|span)[^>]*(?:class|data-label)[^>]*>([^<]+)<\/(?:div|span)>\s*:?\s*<(?:div|span)[^>]*>([^<]+)<\/(?:div|span)>/gi) || [];
+  for (const pair of labelValuePairs) {
+    const match = pair.match(/>([^<]+)<\/(?:div|span)>\s*:?\s*<(?:div|span)[^>]*>([^<]+)</);
+    if (match && match[1] && match[2]) {
+      const key = match[1].toLowerCase().trim();
+      const val = match[2].trim();
+      if (val && val !== "-" && val !== "—") kvPairs.set(key, val);
+    }
+  }
+
+  // Strategy 3: Look for strong/bold labels followed by values
+  const strongLabels = html.match(/<(?:strong|b)[^>]*>([^<]+)<\/(?:strong|b)>\s*:?\s*([^<]*)/gi) || [];
+  for (const strong of strongLabels) {
+    const match = strong.match(/>([^<]+)<\/(?:strong|b)>\s*:?\s*([^<]*)/);
+    if (match && match[1] && match[2]) {
+      const key = match[1].toLowerCase().trim();
+      const val = match[2].trim();
+      if (val && val !== "-" && val !== "—" && val.length < 100) kvPairs.set(key, val);
     }
   }
 

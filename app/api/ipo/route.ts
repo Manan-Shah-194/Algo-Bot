@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { addIPO, updateIPO, deleteIPO, getIPO, listIPOs, getIPODashboard, analyzeIPO, fetchLiveIPOs } from "../../../lib/ipo-intelligence";
-import { fetchIPODetail } from "../../../lib/ipo-intelligence/scraper";
+import { fetchIPODetail, fetchLiveIPOData } from "../../../lib/ipo-intelligence/scraper";
 import { analyzeIPOWithAI } from "../../../lib/ipo-intelligence/ai-analyzer";
+import { clearCache } from "../../../lib/cache";
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -9,6 +10,16 @@ export async function GET(req: Request) {
   const action = searchParams.get("action");
   const status = searchParams.get("status");
   const live = searchParams.get("live");
+  const refresh = searchParams.get("refresh");
+
+  if (action === "refresh") {
+    // Clear all IPO-related caches
+    const cleared = clearCache("ipo_");
+    console.log(`Cleared ${cleared} IPO cache entries`);
+    // Re-fetch live data
+    const liveIPOs = await fetchLiveIPOs();
+    return NextResponse.json({ ok: true, refreshed: liveIPOs.length, cleared });
+  }
 
   if (action === "dashboard") {
     const includeLive = live !== "false";

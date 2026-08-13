@@ -136,9 +136,16 @@ export default function IPOPage() {
 
   async function refreshGMP() {
     setRefreshing(true);
-    await fetch("/api/ipo?action=live");
-    await loadDashboard();
-    setRefreshing(false);
+    try {
+      // Clear all IPO caches and re-fetch
+      await fetch("/api/ipo?action=refresh");
+      // Re-load dashboard with fresh data
+      await loadDashboard();
+    } catch (e) {
+      console.error("Refresh failed:", e);
+    } finally {
+      setRefreshing(false);
+    }
   }
 
   async function analyzeIPO(id: number) {

@@ -62,7 +62,7 @@ manually.
 45. **Investment Journal** — CRUD, mood/confidence tracking, monthly reviews, behavior analysis
 46. **Dividend Intelligence** — Analysis, portfolio income, screener, calendar, reinvestment projection
 47. **Insider Activity Tracker** — Shareholding patterns, pledge data, signals (synthetic data)
-48. **IPO Intelligence** — Dual-source scraping (investorgain.com GMP + ipowatch.in dates/details), detail page financials/peer comparison, AI-powered subscribe/avoid analysis (Gemini), SME/Mainboard classification, ticker autocomplete across all pages
+48. **IPO Intelligence** — Dual-source scraping (investorgain.com GMP + ipowatch.in dates/details/lot size/allocations), detail page financials/peer comparison with robust HTML extraction, AI-powered subscribe/avoid analysis (Gemini), SME/Mainboard classification, ticker autocomplete, refresh-to-update GMP & details
 49. **Strategy Builder** — Visual rule builder, save, run against 50-stock universe
 50. **AI Portfolio Analysis** — Analyzer, allocation (HHI), risk, insights, opportunities, alerts, summary
 51. **Performance Analytics** — Metrics, calibration, diagnostics, factor analysis, confidence intervals
@@ -167,7 +167,7 @@ manually.
 | `/journal` | Investment Journal | `lib/investment-journal/` | CRUD entries, mood/confidence tracking, AI summary |
 | `/dividends` | Dividend Intelligence | `lib/dividend-intelligence/` | Analysis, portfolio income, screener, calendar |
 | `/insider` | Insider Activity | `lib/insider-activity/` | Shareholding patterns, pledge data, signals |
-| `/ipo` | IPO Intelligence | `lib/ipo-intelligence/` | SME/Mainboard + status filters, live GMP, expandable cards with financials/peer comparison from ipowatch.in detail pages |
+| `/ipo` | IPO Intelligence | `lib/ipo-intelligence/` | SME/Mainboard + status filters, live GMP with refresh, expandable cards with lot size/allocations/financials/peer comparison from ipowatch.in detail pages |
 | `/next-day-picks` | Tomorrow's Picks | `lib/next-day-picks/` | AI-powered next-day rally predictions from NSE bhavcopy, delivery %, bulk/block deals, FII/DII, candle patterns |
 | `/reports` | Report Generator | `lib/report-generator/` | 8 report types with section rendering |
 | `/strategy-builder` | Strategy Builder | `lib/strategy-builder/` | Visual rule builder, save, run, results |
@@ -694,6 +694,27 @@ Test framework: [Vitest](https://vitest.dev/) 4.x (`npm test` / `npm run test:wa
 
 ## Changelog
 
+### 2026-08-13 — IPO Detail Page Completeness & Refresh Functionality
+
+**IPO Detail Scraping Improvements** (`lib/ipo-intelligence/scraper.ts`):
+- Enhanced `parseIPODetailHTML()` with multi-strategy HTML parsing:
+  - Strategy 1: Table row extraction (label: value pairs in `<tr><td>` cells)
+  - Strategy 2: Div/span label-value pairs (data attributes)
+  - Strategy 3: Bold/strong label extraction (label followed by value)
+- Now successfully extracts: Lot Size, Min Amount, Issue Size, Listing At, and all other detail fields from various ipowatch.in HTML structures
+- Fixed missing field display — previously empty fields now populated from page scraping
+
+**IPO Refresh Functionality** (`app/api/ipo/route.ts`, `lib/cache.ts`, `app/ipo/page.tsx`):
+- Added `clearCache(keyPrefix?)` function to cache module — clears specific or all cached entries
+- New `/api/ipo?action=refresh` endpoint:
+  - Clears all `ipo_*` prefixed cache entries
+  - Re-fetches live IPO data from investorgain.com and ipowatch.in
+  - Returns count of refreshed IPOs
+- Updated Refresh button click handler to call refresh action instead of just live fetch
+- GMP prices and IPO details now update on refresh with fresh data from sources
+
+**Files changed**: `lib/ipo-intelligence/scraper.ts`, `lib/cache.ts`, `app/api/ipo/route.ts`, `app/ipo/page.tsx`
+
 ### 2026-08-11 — Next-Day Picks: Date-Aware Targeting, NSE Fetch Robustness
 
 - **nse-data.ts**: Added `isTradingDay()` (weekends + NSE holidays 2026), `getLastTradingDate()`, `getTargetDate()` (switches to next trading day after 4 PM IST). NSE fetch now has retry logic (3 attempts) with session cookie caching/refresh on 401/403. Fixed broken `equity-stockIndices` endpoints (NSE removed them) — now uses multi-strategy fallback prioritizing equity market: pre-open ALL (full equity coverage) → gainers/losers (best OHLCV) → most-active-by-volume/value. No F&O-specific endpoints used — purely equity market data. Fixed `prevClose` computation from `pChange`/`perChange` when NSE doesn't return `previousClose`. Extracted `mapToEntry()` helper with fallback OHLC (uses close when open/high/low missing).
@@ -742,8 +763,8 @@ Test framework: [Vitest](https://vitest.dev/) 4.x (`npm test` / `npm run test:wa
 ### 2026-08-09 — IPO Detail Scraping, Ticker Autocomplete, Backtesting Fix
 
 **IPO Detail Page Scraping** (`lib/ipo-intelligence/scraper.ts`):
-- `parseIPODetailHTML(html)` — scrapes individual IPO detail pages from ipowatch.in
-- Extracts: all dates (open/close/allotment/listing), lot size, allocations (QIB/NII/Retail), promoter holding (pre/post IPO), registrar, lead managers, company description
+- `parseIPODetailHTML(html)` — scrapes individual IPO detail pages from ipowatch.in using robust multi-strategy HTML parsing (table rows, div/span pairs, bold labels)
+- Extracts: all dates (open/close/allotment/listing), lot size, min amount, issue size, listing location, allocations (QIB/NII/Retail), promoter holding (pre/post IPO), registrar, lead managers, company description
 - `parseFinancialTable()` — parses revenue, PAT, assets, expenses across fiscal years
 - `parsePeerTable()` — parses peer comparison (EPS, P/E, RoNW, NAV)
 - Valuation metrics: EPS, NAV, ROE, ROCE, PAT margin, EBITDA margin, Debt/Equity

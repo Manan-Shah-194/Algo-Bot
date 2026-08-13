@@ -26,3 +26,19 @@ export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>
   setCache(key, data, ttlMs);
   return data;
 }
+
+export function clearCache(keyPrefix?: string): number {
+  if (!keyPrefix) {
+    const size = store.size;
+    store.clear();
+    return size;
+  }
+  let cleared = 0;
+  for (const key of store.keys()) {
+    if (key.includes(keyPrefix)) {
+      store.delete(key);
+      cleared++;
+    }
+  }
+  return cleared;
+}
