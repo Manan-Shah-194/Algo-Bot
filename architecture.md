@@ -80,6 +80,7 @@ manually.
 63. **~40 Technical Indicators** — SMA, EMA, RSI, MACD, ADX, ATR, Bollinger, ROC, OBV, S/R levels, volume analysis
 64. **Candlestick Charts** — TradingView lightweight-charts with range buttons + real-time candle updates
 65. **PWA Support** — Installable, offline-capable via manifest.json
+66. **Next-Day Rally Predictions** — NSE bhavcopy + delivery % + bulk/block deals + FII/DII + candle pattern analysis → AI-curated bullish/bearish picks with date-aware targeting (shows picks for next trading day after 4 PM IST, handles weekends/holidays by showing previous trading day data), entry strategy, stop loss, targets
 
 ## Tech Stack
 
@@ -112,9 +113,10 @@ manually.
 | Telegram Bot API | Push notifications on signal changes | Optional tokens |
 | investorgain.com | Live IPO GMP data | Web scraping |
 | ipowatch.in | IPO dates, type, status, detail pages (financials, peer comparison, valuations) | Web scraping |
+| NSE India APIs | Bhavcopy (OHLCV), delivery %, bulk/block deals, FII/DII activity, gainers/losers, most active | Cookie-session scraping |
 | Turso/libSQL | Application database | `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` |
 
-## Pages (42 pages)
+## Pages (43 pages)
 
 ### Consolidated Pages (unified from multiple features)
 
@@ -166,6 +168,7 @@ manually.
 | `/dividends` | Dividend Intelligence | `lib/dividend-intelligence/` | Analysis, portfolio income, screener, calendar |
 | `/insider` | Insider Activity | `lib/insider-activity/` | Shareholding patterns, pledge data, signals |
 | `/ipo` | IPO Intelligence | `lib/ipo-intelligence/` | SME/Mainboard + status filters, live GMP, expandable cards with financials/peer comparison from ipowatch.in detail pages |
+| `/next-day-picks` | Tomorrow's Picks | `lib/next-day-picks/` | AI-powered next-day rally predictions from NSE bhavcopy, delivery %, bulk/block deals, FII/DII, candle patterns |
 | `/reports` | Report Generator | `lib/report-generator/` | 8 report types with section rendering |
 | `/strategy-builder` | Strategy Builder | `lib/strategy-builder/` | Visual rule builder, save, run, results |
 | `/compliance` | Tax Compliance | `lib/compliance/` | Capital gains, ITR 112A CSV, dividend income, tax-loss harvesting |
@@ -331,6 +334,7 @@ manually.
 | `lib/dividend-intelligence/` | Dividend analysis, screening, calendar, reinvestment projection |
 | `lib/insider-activity/` | Insider trading analysis (uses synthetic data — no free API) |
 | `lib/ipo-intelligence/` | IPO tracking + dual-source scraping (investorgain.com GMP + ipowatch.in dates/details/financials), detail page parsing |
+| `lib/next-day-picks/` | Next-day stock rally predictions: NSE data fetcher (bhavcopy, delivery, bulk/block deals, FII/DII), 6-factor scanner, AI pick generator |
 | `lib/report-generator/` | Report generation (8 types) |
 | `lib/strategy-builder/` | Custom strategy CRUD + execution against 50-stock universe |
 | `lib/investment-journal/` | Journal CRUD + monthly reviews + behavior analysis |
@@ -565,7 +569,8 @@ ChatHeader, ChatWindow, ChatInput, ChatMessage, MessageActions, SuggestedPrompts
 |----------|--------|-------------|
 | `/api/dividends` | GET | Dividend analysis (ticker, portfolio, calendar, screener) |
 | `/api/insider?ticker=X` | GET | Insider activity analysis |
-| `/api/ipo` | GET/POST/PUT/DELETE | IPO CRUD + dashboard + analysis |
+| `/api/ipo` | GET/POST/PUT/DELETE | IPO CRUD + dashboard + analysis + AI analysis |
+| `/api/next-day-picks` | GET | Tomorrow's rally predictions (mode: ai/raw/deals/fii) |
 | `/api/watchlist-manager` | GET/POST/DELETE | Watchlist analysis + folder/metadata CRUD |
 
 ## Data Flows
@@ -688,6 +693,51 @@ Test framework: [Vitest](https://vitest.dev/) 4.x (`npm test` / `npm run test:wa
 ---
 
 ## Changelog
+
+### 2026-08-11 — Next-Day Picks: Date-Aware Targeting, NSE Fetch Robustness
+
+- **nse-data.ts**: Added `isTradingDay()` (weekends + NSE holidays 2026), `getLastTradingDate()`, `getTargetDate()` (switches to next trading day after 4 PM IST). NSE fetch now has retry logic (3 attempts) with session cookie caching/refresh on 401/403. Fixed broken `equity-stockIndices` endpoints (NSE removed them) — now uses multi-strategy fallback prioritizing equity market: pre-open ALL (full equity coverage) → gainers/losers (best OHLCV) → most-active-by-volume/value. No F&O-specific endpoints used — purely equity market data. Fixed `prevClose` computation from `pChange`/`perChange` when NSE doesn't return `previousClose`. Extracted `mapToEntry()` helper with fallback OHLC (uses close when open/high/low missing).
+- **scanner.ts**: `NextDayScanResult` now includes `target_date`, `data_from_date`, `fetch_error`. Gracefully handles stocks without full OHLCV (skips candle/closing/volume analysis for pre-open-only data). Removed minimum volume filter to include pre-open data stocks.
+- **ai-picks.ts**: `AINextDayReport` propagates `target_date`/`data_from_date`. Changed "market closed" message to "NSE data could not be fetched" on empty data.
+- **page.tsx**: Header shows "Picks for [target date]", subline shows data source date when different. Market outlook banner uses target date. Footer shows both dates.
+- **route.ts**: Added `mode=test` diagnostic endpoint for NSE connectivity debugging.
+
+**Files changed**: `lib/next-day-picks/{nse-data,scanner,ai-picks}.ts`, `app/next-day-picks/page.tsx`, `app/api/next-day-picks/route.ts`
+
+### 2026-08-09 — Next-Day Rally Predictions, IPO AI Analysis, IPO Detail Scraping, Ticker Autocomplete, Backtesting Fix
+
+**Next-Day Rally Predictions** (`lib/next-day-picks/`):
+- `nse-data.ts` — NSE India data fetcher with cookie-session auth:
+  - `fetchBhavcopy()` — OHLCV for F&O + NIFTY 500 stocks
+  - `fetchDeliveryData()` — delivery % for all stocks
+  - `fetchBulkDeals()` / `fetchBlockDeals()` — institutional large deals
+  - `fetchFIIDIIActivity()` — FII/FPI and DII buy/sell net values
+  - `fetchMostActive()` — top 30 by volume
+  - `fetchGainersLosers()` — day's gainers and losers
+- `scanner.ts` — 6-factor scoring engine for next-day prediction:
+  - Closing pattern (close near high = bullish, near low = bearish, recovery/fading patterns)
+  - Delivery conviction (high delivery + price up = accumulation, high delivery + price down = institutional selling)
+  - Volume surge (vs median volume across dataset)
+  - Momentum (price change %)
+  - Candle pattern (hammer, shooting star, marubozu, doji detection)
+  - Institutional activity (bulk/block deal direction)
+  - Score range: -100 to +100, top 20 bullish/bearish picks
+- `ai-picks.ts` — Gemini-powered final pick curation:
+  - Sends full scan summary (all 6 factors for top candidates + FII/DII + breadth) to AI
+  - Returns max 5 bullish + 5 bearish picks with conviction (high/medium/low)
+  - Entry strategy, stop loss %, target %, R:R ratio per pick
+  - Market outlook for tomorrow, FII/DII impact summary
+  - Falls back to deterministic picks if AI unavailable
+- UI page: Market breadth bar, FII/DII card, signal counts, AI outlook banner
+  - Bullish/Bearish tabs with expandable pick cards
+  - Expected move range (bear/expected/bull), trade setup (SL/target/R:R), entry strategy, AI reasoning
+  - Link to full stock analysis page
+- Navbar: added under Intelligence section
+
+**Files created**: `lib/next-day-picks/{nse-data,scanner,ai-picks,index}.ts`, `app/api/next-day-picks/route.ts`, `app/next-day-picks/page.tsx`
+**Files modified**: `components/Navbar.tsx`, `architecture.md`
+
+---
 
 ### 2026-08-09 — IPO Detail Scraping, Ticker Autocomplete, Backtesting Fix
 
