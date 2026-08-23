@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { getRecommendation } from "@/lib/recommend";
 import { recordSignal } from "@/lib/alerts";
 import { recordRecHistory } from "@/lib/rec-history";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const params = new URL(req.url).searchParams;
   const ticker = params.get("ticker")?.toUpperCase().trim();
   const universe = params.get("universe");

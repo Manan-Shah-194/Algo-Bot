@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { explainRecommendation } from "@/lib/explainability";
+import { requireApproved } from "@/lib/api-auth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     const ticker = req.nextUrl.searchParams.get("ticker");
     if (!ticker) {

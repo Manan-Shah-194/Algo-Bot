@@ -4,8 +4,10 @@ import { getIchimokuStatus } from "@/lib/indicators/ichimoku";
 import { getCurrentWaveStatus } from "@/lib/patterns/elliott-waves";
 import { getVolumeProfileForTicker } from "@/lib/patterns/volume-profile";
 import { getPatternAccuracyStats, riskRewardAnalysis } from "@/lib/patterns/pattern-backtest";
+import { requireApproved } from "@/lib/api-auth";
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const tab = req.nextUrl.searchParams.get("tab") || "patterns";
   const ticker = req.nextUrl.searchParams.get("ticker") || "";
 

@@ -29,7 +29,7 @@ const INDICES = [
   { sym: "SENSEX", label: "SENSEX" },
   { sym: "BANKNIFTY", label: "BANK NIFTY" },
   { sym: "FINNIFTY", label: "FIN NIFTY" },
-  { sym: "MIDCAP", label: "NIFTY MIDCAP" },
+  { sym: "MIDCAP", label: "MIDCAP" },
   { sym: "NIFTYIT", label: "NIFTY IT" },
 ];
 
@@ -99,7 +99,7 @@ export default function Home() {
 
   return (
     <main className="max-w-6xl mx-auto px-4 py-6 font-sans">
-      <p className="text-slate-500 dark:text-slate-400 mb-6 text-center text-sm">
+      <p className="text-slate-500 dark:text-slate-500 mb-6 text-center text-sm">
         Personal portfolio analysis and advisory for Indian markets (NSE/BSE)
       </p>
 
@@ -184,12 +184,12 @@ export default function Home() {
         <div className="mb-8 bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 shadow-card p-4">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wide">Latest Headlines</h2>
-            <Link href="/news" className="text-xs text-navy-600 dark:text-gold-400 hover:underline">All news →</Link>
+            <Link href="/news" className="text-xs text-accent-500 dark:text-accent-400 hover:underline">All news →</Link>
           </div>
           <div className="space-y-2.5">
             {news.map((item, i) => (
               <div key={i}>
-                <a href={item.link} target="_blank" rel="noopener noreferrer" className="text-sm text-navy-950 dark:text-slate-200 hover:text-navy-600 dark:hover:text-gold-400 font-medium leading-snug">
+                <a href={item.link} target="_blank" rel="noopener noreferrer" className="text-sm text-navy-950 dark:text-slate-200 hover:text-accent-500 dark:hover:text-accent-400 font-medium leading-snug">
                   {item.title}
                 </a>
                 <div className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">

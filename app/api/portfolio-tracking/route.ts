@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getTrackedStocks, computeHealthScore } from "@/lib/portfolio-tracking";
 import { run } from "@/lib/db";
 import { updateMetadata } from "@/lib/watchlist-manager";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +16,7 @@ const ENSURE_TABLE = `CREATE TABLE IF NOT EXISTS fin_watchlist (
 )`;
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const action = req.nextUrl.searchParams.get("action") ?? "all";
 
   if (action === "health") {
@@ -30,6 +32,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   await run(ENSURE_TABLE);
   const body = await req.json();
   const ticker = (body.ticker as string || "").toUpperCase().trim();
@@ -53,6 +56,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const body = await req.json();
   const ticker = (body.ticker as string || "").toUpperCase().trim();
   if (!ticker) return NextResponse.json({ error: "ticker required" }, { status: 400 });
@@ -69,6 +73,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   await run(ENSURE_TABLE);
   const ticker = req.nextUrl.searchParams.get("ticker")?.toUpperCase().trim();
   if (!ticker) return NextResponse.json({ error: "ticker required" }, { status: 400 });

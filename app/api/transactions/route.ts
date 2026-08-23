@@ -1,16 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getTransactions, addTransaction, deleteTransaction, migrateHoldingsToTransactions } from "@/lib/transactions";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const ticker = new URL(req.url).searchParams.get("ticker")?.toUpperCase().trim();
   const txs = await getTransactions(ticker || undefined);
   return NextResponse.json(txs);
 }
 
 export async function POST(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const body = await req.json();
 
   if (body.action === "migrate") {
@@ -47,6 +50,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const body = await req.json();
   const id = Number(body.id);
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });

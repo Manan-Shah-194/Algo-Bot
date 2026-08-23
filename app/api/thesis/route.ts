@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { all, one, run } from "@/lib/db";
 import { ensureTables } from "@/lib/schema";
 import type { Thesis } from "@/lib/types";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   await ensureTables();
   const ticker = new URL(req.url).searchParams.get("ticker")?.toUpperCase().trim();
   if (ticker) {
@@ -18,6 +20,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   await ensureTables();
   const body = await req.json();
   const ticker = (body.ticker as string || "").toUpperCase().trim();
@@ -52,6 +55,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   await ensureTables();
   const body = await req.json();
   const ticker = (body.ticker as string || "").toUpperCase().trim();

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { generateSmartAlerts } from "../../../lib/smart-alerts";
+import { requireApproved } from "@/lib/api-auth";
 
 export async function GET() {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     const response = await generateSmartAlerts();
     return NextResponse.json(response);

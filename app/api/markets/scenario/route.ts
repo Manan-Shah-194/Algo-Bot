@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getProvider } from "@/lib/data-providers";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const url = new URL(req.url);
   const sym = url.searchParams.get("sym") || "";
   const event = url.searchParams.get("event") === "1";

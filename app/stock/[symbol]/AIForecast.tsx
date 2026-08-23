@@ -73,6 +73,7 @@ export default function AIForecast({ symbol }: { symbol: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(false);
+  const [guideCollapsed, setGuideCollapsed] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const fetchAll = useCallback(async () => {
@@ -139,6 +140,38 @@ export default function AIForecast({ symbol }: { symbol: string }) {
         >
           {expanded ? "Collapse" : "Expand"}
         </button>
+      </div>
+
+      {/* Guide banner */}
+      <div className="rounded-lg border border-accent-500/20 bg-accent-500/5 overflow-hidden">
+        <button
+          onClick={() => setGuideCollapsed(!guideCollapsed)}
+          className="w-full flex items-center justify-between px-4 py-2.5 text-left"
+        >
+          <div className="flex items-center gap-2">
+            <span className="w-5 h-5 rounded-full bg-accent-500/20 flex items-center justify-center text-accent-400 text-xs font-bold shrink-0">i</span>
+            <span className="text-xs text-slate-300 leading-relaxed">AI predicts price targets for 7, 30, and 90 days using historical data, volume, and momentum patterns.</span>
+          </div>
+          <svg className={`w-4 h-4 text-slate-500 shrink-0 ml-2 transition-transform ${guideCollapsed ? "" : "rotate-180"}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+          </svg>
+        </button>
+        {!guideCollapsed && (
+          <div className="px-4 pb-3 pt-0 space-y-1.5">
+            {[
+              "Green cards = predicted gain, Red = predicted loss from current price",
+              "The shaded cone on the chart shows 95% probability range — wider = more uncertain",
+              "Short-term (7-day) forecasts are more reliable than long-term (90-day)",
+              "Trend = overall direction. Volatility = how much the stock swings — higher = riskier",
+              "Cross-check with Technical Analysis and Statistical Forecast before acting",
+            ].map((b, i) => (
+              <div key={i} className="flex items-start gap-2 text-xs text-slate-400 leading-relaxed">
+                <span className="mt-1.5 w-1 h-1 rounded-full bg-accent-400 shrink-0" />
+                {b}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Price targets */}

@@ -2,6 +2,7 @@ import { getUniverse } from "@/lib/universe";
 import { fetchHistoryOHLCV } from "@/lib/markets";
 import { sma } from "@/lib/indicators";
 import { fetchQuote } from "@/lib/markets";
+import { requireApproved } from "@/lib/api-auth";
 
 export const maxDuration = 300; // 5 min for large universes
 
@@ -98,6 +99,7 @@ async function processOneTicker(ticker: string): Promise<MACrossoverEntry | null
 }
 
 export async function GET(req: Request) {
+  const authError = await requireApproved(); if (authError) return authError;
   const { searchParams } = new URL(req.url);
   const singleTicker = searchParams.get("ticker");
   const universe = searchParams.get("universe") || "nifty50";

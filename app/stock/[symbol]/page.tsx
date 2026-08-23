@@ -181,6 +181,11 @@ export default function StockPage() {
   const [showEntryPlan, setShowEntryPlan] = useState(false);
   const [entryError, setEntryError] = useState<string | null>(null);
 
+  // Guide banner collapse states
+  const [analysisGuideCollapsed, setAnalysisGuideCollapsed] = useState(false);
+  const [maGuideCollapsed, setMaGuideCollapsed] = useState(false);
+  const [statsGuideCollapsed, setStatsGuideCollapsed] = useState(false);
+
   const loadCore = useCallback(async () => {
     setError(null);
     const [q, f, fin] = await Promise.allSettled([
@@ -483,6 +488,33 @@ export default function StockPage() {
             )}
           </div>
 
+          {/* Guide banner */}
+          <div className="mb-4 rounded-lg border border-accent-500/20 bg-accent-500/5 overflow-hidden">
+            <button onClick={() => setAnalysisGuideCollapsed(!analysisGuideCollapsed)} className="w-full flex items-center justify-between px-4 py-2.5 text-left">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-accent-500/20 flex items-center justify-center text-accent-400 text-xs font-bold shrink-0">i</span>
+                <span className="text-xs text-slate-300 leading-relaxed">AI scores the stock on 5 dimensions (Technical, Fundamental, Valuation, Sentiment, Risk) and gives a Buy/Sell/Hold call.</span>
+              </div>
+              <svg className={`w-4 h-4 text-slate-500 shrink-0 ml-2 transition-transform ${analysisGuideCollapsed ? "" : "rotate-180"}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+            </button>
+            {!analysisGuideCollapsed && (
+              <div className="px-4 pb-3 pt-0 space-y-1.5">
+                {[
+                  "Score = overall strength out of 100. Higher = more bullish. Confidence = how certain the AI is",
+                  "Switch horizons: Short (1-4 weeks), Medium (1-6 months), Long (6-24 months)",
+                  "Factor bars: green (>65) = strong, amber (35-65) = neutral, red (<35) = weak",
+                  "Strengths = what's working for the stock. Concerns = what's against it",
+                  "Low data quality (<80%) = some data sources unavailable — treat with extra caution",
+                ].map((b, i) => (
+                  <div key={i} className="flex items-start gap-2 text-xs text-slate-400 leading-relaxed">
+                    <span className="mt-1.5 w-1 h-1 rounded-full bg-accent-400 shrink-0" />
+                    {b}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {activeHorizon && (
             <div className="flex items-center gap-3 mb-4">
               <span className={`px-3 py-1 rounded-full border font-bold text-sm ${CALL_COLORS[activeHorizon.call]?.bg} ${CALL_COLORS[activeHorizon.call]?.text} ${CALL_COLORS[activeHorizon.call]?.border}`}>
@@ -553,7 +585,32 @@ export default function StockPage() {
       {/* Moving Averages */}
       <div className="mb-6">
         <h2 className="text-sm font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wide mb-1">Moving Averages</h2>
-        <p className="text-xs text-slate-400 dark:text-slate-500 mb-3">Trend indicators — price crossing above an average signals upward momentum</p>
+        <div className="mb-3 rounded-lg border border-accent-500/20 bg-accent-500/5 overflow-hidden">
+          <button onClick={() => setMaGuideCollapsed(!maGuideCollapsed)} className="w-full flex items-center justify-between px-4 py-2.5 text-left">
+            <div className="flex items-center gap-2">
+              <span className="w-5 h-5 rounded-full bg-accent-500/20 flex items-center justify-center text-accent-400 text-xs font-bold shrink-0">i</span>
+              <span className="text-xs text-slate-300 leading-relaxed">Moving Averages smooth out daily price noise to show the real trend. Price above = uptrend, below = downtrend.</span>
+            </div>
+            <svg className={`w-4 h-4 text-slate-500 shrink-0 ml-2 transition-transform ${maGuideCollapsed ? "" : "rotate-180"}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+          </button>
+          {!maGuideCollapsed && (
+            <div className="px-4 pb-3 pt-0 space-y-1.5">
+              {[
+                "20 DMA = short-term trend (reacts fast). 200 DMA = long-term trend (most important, used by institutions)",
+                "Price Above MA = bullish. Below = bearish. 'Crossed' = price just crossed — potential trend change",
+                "'Near' = price within 2% of the MA — watch for a breakout or breakdown",
+                "Golden Cross (50 DMA crosses above 200 DMA) = strong buy signal",
+                "Death Cross (50 DMA crosses below 200 DMA) = strong sell signal",
+                "Stock above all 4 MAs = very strong momentum. Below all 4 = weak, avoid",
+              ].map((b, i) => (
+                <div key={i} className="flex items-start gap-2 text-xs text-slate-400 leading-relaxed">
+                  <span className="mt-1.5 w-1 h-1 rounded-full bg-accent-400 shrink-0" />
+                  {b}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
         {maLoading ? (
           <div className="text-sm text-slate-400 animate-pulse py-4">Loading MA data...</div>
         ) : maData ? (
@@ -674,6 +731,34 @@ export default function StockPage() {
       {fundamentals && (
         <div className="mb-6">
           <h2 className="text-sm font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wide mb-3">Key Statistics</h2>
+          <div className="mb-3 rounded-lg border border-accent-500/20 bg-accent-500/5 overflow-hidden">
+            <button onClick={() => setStatsGuideCollapsed(!statsGuideCollapsed)} className="w-full flex items-center justify-between px-4 py-2.5 text-left">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-accent-500/20 flex items-center justify-center text-accent-400 text-xs font-bold shrink-0">i</span>
+                <span className="text-xs text-slate-300 leading-relaxed">These numbers tell you if a company is cheap, expensive, profitable, or risky. Compare with sector peers.</span>
+              </div>
+              <svg className={`w-4 h-4 text-slate-500 shrink-0 ml-2 transition-transform ${statsGuideCollapsed ? "" : "rotate-180"}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+            </button>
+            {!statsGuideCollapsed && (
+              <div className="px-4 pb-3 pt-0 space-y-1.5">
+                {[
+                  "P/E Ratio = how much you pay per ₹1 of earnings. Lower = cheaper. Compare with sector, not in isolation",
+                  "EPS = profit per share. Higher and growing = healthy business",
+                  "ROE = how efficiently the company uses shareholder money. >15% is good, >25% is excellent",
+                  "P/B = price vs book value. Below 1 = potentially undervalued. Above 3 = expensive",
+                  "Debt/Equity = leverage. Below 1 = healthy. Above 2 = risky in downturns",
+                  "Beta = stock volatility vs market. >1 = more volatile. <1 = more stable. 1 = moves with market",
+                  "Dividend Yield = annual income as % of price. Very high (>8%) may signal a falling stock",
+                  "Never judge by one metric — low P/E + high ROE + low debt = strong value play",
+                ].map((b, i) => (
+                  <div key={i} className="flex items-start gap-2 text-xs text-slate-400 leading-relaxed">
+                    <span className="mt-1.5 w-1 h-1 rounded-full bg-accent-400 shrink-0" />
+                    {b}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
             {stats.map(([label, value]) => (
               <div key={label} className="bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 shadow-card p-3">

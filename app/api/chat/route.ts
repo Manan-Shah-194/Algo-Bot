@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { orchestrate } from "@/lib/chatbot";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 export async function POST(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     const body = await req.json();
     const query = body.query as string;

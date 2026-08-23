@@ -4,11 +4,13 @@ import { ensureTables } from "@/lib/schema";
 import { getAllPositions, getTransactions, xirr } from "@/lib/transactions";
 import { getProvider } from "@/lib/data-providers";
 import type { Transaction } from "@/lib/types";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  const authError = await requireApproved(); if (authError) return authError;
   await ensureTables();
 
   const [txPositions, allTxs, snapshots, holdingsRows] = await Promise.all([

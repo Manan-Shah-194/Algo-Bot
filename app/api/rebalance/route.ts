@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateRebalancePlan } from "@/lib/rebalancing";
+import { requireApproved } from "@/lib/api-auth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     const sp = req.nextUrl.searchParams;
     const cash = Number(sp.get("cash") || 0);

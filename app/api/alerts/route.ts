@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAlerts, markAllRead } from "@/lib/alerts";
+import { requireApproved } from "@/lib/api-auth";
 import {
   ensureAlertTables,
   createRule, listRules, updateRule, deleteRule,
@@ -14,6 +15,7 @@ function json(data: any, status = 200) {
 }
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     const action = req.nextUrl.searchParams.get("action");
 
@@ -39,6 +41,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     await ensureAlertTables();
     const action = req.nextUrl.searchParams.get("action") ?? "";
@@ -75,6 +78,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     const action = req.nextUrl.searchParams.get("action");
 
@@ -104,6 +108,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     await ensureAlertTables();
     const action = req.nextUrl.searchParams.get("action");

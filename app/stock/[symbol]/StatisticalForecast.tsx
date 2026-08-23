@@ -59,6 +59,36 @@ function SeverityDot({ severity }: { severity: string }) {
   return <span className={`inline-block w-2 h-2 rounded-full ${color}`} />;
 }
 
+function GuideBanner({ summary, bullets }: { summary: string; bullets: string[] }) {
+  const [collapsed, setCollapsed] = useState(false);
+  return (
+    <div className="mb-3 rounded-lg border border-accent-500/20 bg-accent-500/5 overflow-hidden">
+      <button
+        onClick={() => setCollapsed(!collapsed)}
+        className="w-full flex items-center justify-between px-4 py-2.5 text-left"
+      >
+        <div className="flex items-center gap-2">
+          <span className="w-5 h-5 rounded-full bg-accent-500/20 flex items-center justify-center text-accent-400 text-xs font-bold shrink-0">i</span>
+          <span className="text-xs text-slate-300 leading-relaxed">{summary}</span>
+        </div>
+        <svg className={`w-4 h-4 text-slate-500 shrink-0 ml-2 transition-transform ${collapsed ? "" : "rotate-180"}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+        </svg>
+      </button>
+      {!collapsed && (
+        <div className="px-4 pb-3 pt-0 space-y-1.5">
+          {bullets.map((b, i) => (
+            <div key={i} className="flex items-start gap-2 text-xs text-slate-400 leading-relaxed">
+              <span className="mt-1.5 w-1 h-1 rounded-full bg-accent-400 shrink-0" />
+              {b}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function StatisticalForecast({ symbol }: { symbol: string }) {
   const [data, setData] = useState<ForecastData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -116,6 +146,18 @@ export default function StatisticalForecast({ symbol }: { symbol: string }) {
       {/* Confidence Cones */}
       <div>
         <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">Volatility-Calibrated Price Ranges</h4>
+
+        <GuideBanner
+          summary="Sigma (σ) ranges show where the price is statistically likely to land based on past volatility."
+          bullets={[
+            "1σ (68% range) = the stock has a 68% chance of staying within this range — roughly 2 out of 3 times",
+            "2σ (95% range) = wider range with 95% probability — almost certainly stays here unless something extreme happens",
+            "Mean Price = statistical center — if nothing unusual happens, price gravitates here",
+            "Higher volatility (σ) = larger range = more risky and uncertain stock",
+            "If price is near the edge of the 2σ range, the stock is at an extreme — may snap back toward the mean",
+          ]}
+        />
+
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div className="border border-slate-200 dark:border-navy-700 rounded-xl p-3 text-center">
             <div className="text-[10px] text-slate-400 mb-0.5">Mean Price</div>
@@ -175,9 +217,18 @@ export default function StatisticalForecast({ symbol }: { symbol: string }) {
       {/* Signal Accuracy */}
       {accuracy.total_recs > 0 && (
         <div>
-          <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
-            Signal Directional Accuracy
-          </h4>
+          <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">Signal Directional Accuracy</h4>
+
+          <GuideBanner
+            summary="How often our AI's Buy/Sell/Hold signals were correct — did the price actually move in the predicted direction?"
+            bullets={[
+              "Buy Accuracy = % of times the price went up after a Buy signal was given",
+              "Sell Accuracy = % of times the price went down after a Sell signal",
+              "Above 55% is good. Below 45% = worse than a coin flip",
+              "Small sample sizes (< 10 tested) may not be reliable — wait for more data",
+            ]}
+          />
+
           <div className="grid grid-cols-3 gap-3">
             {([
               ["Buy", accuracy.buy_accuracy, accuracy.buy_tested, "green"],
@@ -218,6 +269,16 @@ export default function StatisticalForecast({ symbol }: { symbol: string }) {
             {anomalies.severity}
           </span>
         </div>
+
+        <GuideBanner
+          summary="Anomaly detection spots unusual price/volume events using Z-scores — how far a data point deviates from normal."
+          bullets={[
+            "Z-score above 2 or below -2 is statistically unusual and worth attention",
+            "Volume spikes often precede major price moves — institutional buying/selling",
+            "Critical/High severity anomalies = something significant is happening",
+            "Bullish anomalies (green) = upward pressure. Bearish (red) = downward pressure",
+          ]}
+        />
 
         {anomalies.anomalies.length > 0 ? (
           <div className="space-y-1 max-h-48 overflow-y-auto">

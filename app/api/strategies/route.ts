@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { saveStrategy, updateStrategy, deleteStrategy, listStrategies, runStrategy } from "../../../lib/strategy-builder";
+import { requireApproved } from "@/lib/api-auth";
 
 export async function GET(req: Request) {
+  const authError = await requireApproved(); if (authError) return authError;
   const { searchParams } = new URL(req.url);
   const runId = searchParams.get("run");
 
@@ -19,6 +21,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     const body = await req.json();
     if (!body.name || !body.rules) {
@@ -32,6 +35,7 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     const body = await req.json();
     if (!body.id) return NextResponse.json({ error: "id is required" }, { status: 400 });
@@ -44,6 +48,7 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const authError = await requireApproved(); if (authError) return authError;
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });

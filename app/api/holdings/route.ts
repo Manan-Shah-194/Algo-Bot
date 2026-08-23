@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { all, run } from "@/lib/db";
 import { captureDailySnapshot } from "@/lib/snapshots";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  const authError = await requireApproved(); if (authError) return authError;
   const rows = await all(
     "SELECT id, ticker, exchange, quantity, avg_buy_price, date_added FROM holdings ORDER BY date_added DESC"
   );
@@ -15,6 +17,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const body = await req.json();
   const ticker = (body.ticker as string || "").toUpperCase().trim();
   const exchange = (body.exchange as string || "NSE").toUpperCase().trim();
@@ -33,6 +36,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const body = await req.json();
   const id = Number(body.id);
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
@@ -62,6 +66,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const body = await req.json();
   const id = Number(body.id);
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });

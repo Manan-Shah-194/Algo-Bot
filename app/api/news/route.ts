@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchGeneralMarketNews, fetchTickerNews } from "@/lib/news";
 import { scoreSentiment } from "@/lib/sentiment";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const ticker = new URL(req.url).searchParams.get("ticker")?.toUpperCase().trim();
 
   if (ticker) {

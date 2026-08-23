@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getProvider, type OHLCVBar } from "@/lib/data-providers";
 import { runFullBacktest, type BacktestResult } from "@/lib/backtesting";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,6 +32,7 @@ async function runWithConcurrency<T>(
 }
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const params = new URL(req.url).searchParams;
   const tickersParam = params.get("tickers");
 

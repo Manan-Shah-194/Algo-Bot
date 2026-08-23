@@ -10,14 +10,13 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        // Galaxy brand — deep navy base + gold accent
         navy: {
-          950: "#06122A",
-          900: "#0B1E3D",
-          800: "#102A52",
-          700: "#163566",
-          600: "#1E447F",
-          500: "#2A5599",
+          950: "#0B0F1A",
+          900: "#111827",
+          800: "#1E2433",
+          700: "#2A3142",
+          600: "#374050",
+          500: "#475569",
         },
         gold: {
           600: "#A9851F",
@@ -25,15 +24,22 @@ const config: Config = {
           400: "#D9B84A",
           300: "#E7CE7E",
         },
-        ink: "#0A1729",
+        accent: {
+          700: "#3F42C0",
+          600: "#4C4FD8",
+          500: "#5457E5",
+          400: "#8183F0",
+          300: "#A8AAF5",
+        },
+        ink: "#0B0F1A",
         paper: "#F5F7FB",
       },
       fontFamily: {
         sans: ["var(--font-sans)", "system-ui", "Segoe UI", "sans-serif"],
       },
       boxShadow: {
-        card: "0 1px 3px rgba(11,30,61,0.08), 0 1px 2px rgba(11,30,61,0.04)",
-        cardhover: "0 8px 24px rgba(11,30,61,0.12)",
+        card: "0 1px 3px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.08)",
+        cardhover: "0 4px 16px rgba(0,0,0,0.16)",
       },
     },
   },

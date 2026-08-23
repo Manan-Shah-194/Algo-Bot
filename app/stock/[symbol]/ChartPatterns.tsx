@@ -11,10 +11,54 @@ const SECTIONS: { key: Section; label: string }[] = [
   { key: "volume", label: "Volume Profile" },
 ];
 
+const SECTION_GUIDES: Record<Section, { summary: string; bullets: string[] }> = {
+  patterns: {
+    summary: "Chart patterns are recurring price shapes (Double Top, Cup & Handle, etc.) that signal upcoming price moves.",
+    bullets: [
+      "BULLISH = price likely going up, BEARISH = likely going down",
+      "Target = where the price may reach if the pattern plays out",
+      "Stop Loss = exit price to limit your losses if the trade goes wrong",
+      "Breakout = the price level the stock must cross to confirm the pattern",
+      "Higher confidence % = more reliable signal. Below 50% = weak pattern",
+    ],
+  },
+  ichimoku: {
+    summary: "The Ichimoku Cloud is a Japanese system showing trend direction, support, resistance, and momentum — all at once.",
+    bullets: [
+      "Green cloud = bullish trend, Red cloud = bearish trend",
+      "Price above cloud = strong uptrend. Price below = downtrend. Inside = no clear direction",
+      "Tenkan crossing above Kijun = buy signal. Below = sell signal",
+      "Support = price level where buyers step in. Resistance = where sellers step in",
+      "Thicker cloud = harder to break through = stronger support/resistance",
+    ],
+  },
+  elliott: {
+    summary: "Elliott Wave Theory: markets move in predictable 5-wave impulse cycles + 3-wave corrections (A-B-C).",
+    bullets: [
+      "Wave 3 is usually the strongest and longest — the best wave to ride",
+      "Wave 5 = final push before reversal — consider taking profits here",
+      "A-B-C correction follows every 5-wave impulse — don't buy the dip too early",
+      "Fibonacci levels (38.2%, 50%, 61.8%) show where corrections typically stop",
+      "Impulse (12345) = trending move. Corrective (ABC) = counter-trend pullback",
+    ],
+  },
+  volume: {
+    summary: "Volume Profile shows where most trading happened at each price level — high-volume prices act as magnets.",
+    bullets: [
+      "POC (Point of Control) = price with the most trading volume = 'fair value'",
+      "Value Area (70%) = the range where 70% of all trading occurred",
+      "HVN (High Volume Node) = strong support/resistance zones",
+      "LVN (Low Volume Node) = price passes through these levels quickly",
+      "Price below POC tends to pull back up; above POC tends to fall back",
+    ],
+  },
+};
+
 export default function ChartPatterns({ symbol }: { symbol: string }) {
   const [section, setSection] = useState<Section>("patterns");
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [guideCollapsed, setGuideCollapsed] = useState(false);
 
   useEffect(() => {
     if (!symbol) return;
@@ -26,6 +70,8 @@ export default function ChartPatterns({ symbol }: { symbol: string }) {
       .catch(() => setData(null))
       .finally(() => setLoading(false));
   }, [symbol, section]);
+
+  const guide = SECTION_GUIDES[section];
 
   return (
     <div className="bg-white/5 rounded-xl border border-white/10 p-5">
@@ -46,6 +92,34 @@ export default function ChartPatterns({ symbol }: { symbol: string }) {
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Guide banner — always visible, collapsible */}
+      <div className="mb-4 rounded-lg border border-accent-500/20 bg-accent-500/5 overflow-hidden">
+        <button
+          onClick={() => setGuideCollapsed(!guideCollapsed)}
+          className="w-full flex items-center justify-between px-4 py-2.5 text-left"
+        >
+          <div className="flex items-center gap-2">
+            <span className="w-5 h-5 rounded-full bg-accent-500/20 flex items-center justify-center text-accent-400 text-xs font-bold shrink-0">i</span>
+            <span className="text-xs text-slate-300 leading-relaxed">{guide.summary}</span>
+          </div>
+          <svg className={`w-4 h-4 text-slate-500 shrink-0 ml-2 transition-transform ${guideCollapsed ? "" : "rotate-180"}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+          </svg>
+        </button>
+        {!guideCollapsed && (
+          <div className="px-4 pb-3 pt-0">
+            <div className="space-y-1.5">
+              {guide.bullets.map((b, i) => (
+                <div key={i} className="flex items-start gap-2 text-xs text-slate-400 leading-relaxed">
+                  <span className="mt-1.5 w-1 h-1 rounded-full bg-accent-400 shrink-0" />
+                  {b}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {loading ? (
@@ -130,7 +204,6 @@ function IchimokuSection({ data }: { data: any }) {
 
   return (
     <div className="space-y-4">
-      {/* Cloud Status */}
       <div className={`p-4 rounded-lg border ${
         cloud?.cloudColor === "green" ? "bg-green-500/5 border-green-500/20" : "bg-red-500/5 border-red-500/20"
       }`}>
@@ -144,7 +217,6 @@ function IchimokuSection({ data }: { data: any }) {
         <p className="text-xs text-slate-400">{cloud?.summary}</p>
       </div>
 
-      {/* Latest Values */}
       {latest && (
         <div className="grid grid-cols-3 md:grid-cols-6 gap-2">
           <MiniStat label="Tenkan" value={fmt(latest.tenkan)} color="text-blue-400" />
@@ -156,7 +228,6 @@ function IchimokuSection({ data }: { data: any }) {
         </div>
       )}
 
-      {/* Signals */}
       {signals.length > 0 && (
         <div className="space-y-1.5">
           <div className="text-xs text-slate-500 font-medium">Active Signals</div>
@@ -174,7 +245,6 @@ function IchimokuSection({ data }: { data: any }) {
         </div>
       )}
 
-      {/* S/R */}
       {sr && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
           <MiniStat label="Support" value={`₹${fmt(sr.support)}`} color="text-green-400" />
@@ -200,18 +270,14 @@ function ElliottSection({ data }: { data: any }) {
 
   return (
     <div className="space-y-4">
-      {/* Current Wave */}
       <div className="bg-white/5 p-4 rounded-lg border border-white/10 text-center">
-        <div className="text-3xl font-bold text-amber-400">
-          Wave {result.currentWave}
-        </div>
+        <div className="text-3xl font-bold text-amber-400">Wave {result.currentWave}</div>
         <div className="text-sm text-slate-400 mt-1">
           {result.waveStructure === "12345" ? "Impulse Pattern" : "Corrective Pattern (ABC)"}
         </div>
         <div className="text-xs text-slate-500 mt-1">Confidence: {result.confidence}%</div>
       </div>
 
-      {/* Summary & Projection */}
       <div className="p-3 rounded-lg bg-amber-500/5 border border-amber-500/20 text-sm text-slate-300">
         {result.summary}
       </div>
@@ -224,7 +290,6 @@ function ElliottSection({ data }: { data: any }) {
         </div>
       )}
 
-      {/* Wave Points */}
       {result.waves?.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -253,7 +318,6 @@ function ElliottSection({ data }: { data: any }) {
         </div>
       )}
 
-      {/* Fibonacci Levels */}
       {result.retracementLevels?.length > 0 && (
         <div>
           <div className="text-xs text-slate-500 font-medium mb-2">Fibonacci Levels</div>
@@ -268,7 +332,6 @@ function ElliottSection({ data }: { data: any }) {
         </div>
       )}
 
-      {/* Wave Ratios */}
       {stats && Object.keys(stats).length > 0 && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
           {Object.entries(stats).map(([k, v]: [string, any]) => (
@@ -296,7 +359,6 @@ function VolumeSection({ data }: { data: any }) {
 
   return (
     <div className="space-y-4">
-      {/* POC & Value Area */}
       <div className="grid grid-cols-2 gap-3">
         <div className="bg-amber-500/5 border border-amber-500/20 rounded-lg p-3">
           <div className="text-xs text-slate-500">Point of Control</div>
@@ -312,7 +374,6 @@ function VolumeSection({ data }: { data: any }) {
         </div>
       </div>
 
-      {/* Volume Histogram */}
       {profile?.bins?.length > 0 && (
         <div>
           <div className="text-xs text-slate-500 font-medium mb-2">Volume Distribution</div>
@@ -341,7 +402,6 @@ function VolumeSection({ data }: { data: any }) {
         </div>
       )}
 
-      {/* Volume Nodes */}
       {nodes.length > 0 && (
         <div>
           <div className="text-xs text-slate-500 font-medium mb-2">Key Volume Nodes</div>

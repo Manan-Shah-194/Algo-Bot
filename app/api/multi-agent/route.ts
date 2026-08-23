@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { orchestrate, ALL_AGENTS } from "../../../lib/multi-agent";
+import { requireApproved } from "@/lib/api-auth";
 
 export async function GET(req: Request) {
+  const authError = await requireApproved(); if (authError) return authError;
   const { searchParams } = new URL(req.url);
   const ticker = searchParams.get("ticker");
 
@@ -19,6 +21,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     const body = await req.json();
     if (!body.ticker) return NextResponse.json({ error: "ticker is required" }, { status: 400 });

@@ -5,6 +5,7 @@ import { assessExitReview, type ExitReviewResult } from "@/lib/exit-review";
 import { detectMarketRegime } from "@/lib/regime";
 import { recordRecHistory } from "@/lib/rec-history";
 import { recordSignal } from "@/lib/alerts";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,6 +36,7 @@ async function runWithConcurrency<T>(
 }
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     const holdings = await all<{ ticker: string }>(
       "SELECT DISTINCT ticker FROM holdings WHERE quantity > 0 ORDER BY ticker"

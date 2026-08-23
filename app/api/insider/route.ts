@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { analyzeInsiderActivity } from "../../../lib/insider-activity";
+import { requireApproved } from "@/lib/api-auth";
 
 export async function GET(req: Request) {
+  const authError = await requireApproved(); if (authError) return authError;
   const { searchParams } = new URL(req.url);
   const ticker = searchParams.get("ticker");
 

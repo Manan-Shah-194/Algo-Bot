@@ -11,6 +11,7 @@ import { getUniverse, type UniverseSource } from "@/lib/universe";
 import { detectMarketRegime } from "@/lib/regime";
 import { recordRecHistory } from "@/lib/rec-history";
 import { recordSignal } from "@/lib/alerts";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -51,6 +52,7 @@ function parseEligibilityFilter(params: URLSearchParams): EligibilityFilter {
 }
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const params = new URL(req.url).searchParams;
   const universeParam = (params.get("universe") || "all") as UniverseSource;
   const sector = params.get("sector")?.toLowerCase();

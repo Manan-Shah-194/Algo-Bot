@@ -1,9 +1,12 @@
 import "./globals.css";
 import Navbar from "@/components/Navbar";
+import Providers from "@/components/Providers";
+import HelpWidget from "@/components/HelpWidget";
+import NotificationMonitor from "@/components/NotificationMonitor";
 import type { Viewport } from "next";
 
 export const metadata = {
-  title: "Algo Bot — Stock Advisor",
+  title: "Stock Advisor — AI Portfolio Intelligence",
   description: "AI-powered stock advisory for Indian markets",
   manifest: "/manifest.json",
   icons: {
@@ -13,7 +16,7 @@ export const metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0a1628",
+  themeColor: "#0B0F1A",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -23,11 +26,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="icon" href="/icon.png" type="image/png" />
         <link rel="apple-touch-icon" href="/icon.png" />
         <link rel="manifest" href="/manifest.json" />
-        <meta name="theme-color" content="#0a1628" />
+        <meta name="theme-color" content="#0B0F1A" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
       </head>
-      <body className="min-h-screen bg-paper dark:bg-navy-950 text-ink dark:text-slate-100">
-        <Navbar />
-        {children}
+      <body className="min-h-screen bg-paper dark:bg-void-950 text-ink dark:text-slate-100">
+        <Providers>
+          <Navbar />
+          {children}
+          <HelpWidget />
+          <NotificationMonitor />
+        </Providers>
       </body>
     </html>
   );

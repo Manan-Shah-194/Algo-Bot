@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { computeExitPlan } from "@/lib/exit-plan";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   const { searchParams } = new URL(req.url);
   const ticker = searchParams.get("ticker")?.toUpperCase().trim();
   const entryStr = searchParams.get("entry");

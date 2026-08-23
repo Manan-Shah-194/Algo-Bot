@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { run, all } from "@/lib/db";
+import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,6 +26,7 @@ const DEFAULTS = [
 ];
 
 export async function GET() {
+  const authError = await requireApproved(); if (authError) return authError;
   await run(CREATE);
   let rows = await all<{ symbol: string; kind: string }>(
     "SELECT symbol, kind FROM fin_watchlist ORDER BY kind, added_at"
@@ -40,6 +42,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   await run(CREATE);
   const body = await req.json();
   const symbol = (body.symbol as string || "").toUpperCase().trim();
@@ -54,6 +57,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   await run(CREATE);
   const body = await req.json();
   const symbol = (body.symbol as string || "").toUpperCase().trim();

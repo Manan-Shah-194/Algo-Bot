@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateForecast } from "@/lib/forecast";
+import { requireApproved } from "@/lib/api-auth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
+  const authError = await requireApproved(); if (authError) return authError;
   try {
     const sp = req.nextUrl.searchParams;
     const horizon = Number(sp.get("horizon") || 12);

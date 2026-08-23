@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireApproved } from "@/lib/api-auth";
 import {
   getVolatilityCones,
   getDirectionalAccuracy,
@@ -7,6 +8,7 @@ import {
 } from "@/lib/forecasting";
 
 export async function GET(req: Request) {
+  const authError = await requireApproved(); if (authError) return authError;
   const { searchParams } = new URL(req.url);
   const tab = searchParams.get("tab") || "forecast";
   const ticker = searchParams.get("ticker");

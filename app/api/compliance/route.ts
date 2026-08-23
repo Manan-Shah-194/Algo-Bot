@@ -3,6 +3,7 @@ import { computeCapitalGains } from "@/lib/compliance/capital-gains";
 import { generateSchedule112A } from "@/lib/compliance/itr-annexure";
 import { generateDividendReport } from "@/lib/compliance/dividend-report";
 import { identifyLosses } from "@/lib/compliance/tax-harvesting";
+import { requireApproved } from "@/lib/api-auth";
 
 function currentFY(): number {
   const now = new Date();
@@ -10,6 +11,7 @@ function currentFY(): number {
 }
 
 export async function GET(req: Request) {
+  const authError = await requireApproved(); if (authError) return authError;
   const { searchParams } = new URL(req.url);
   const tab = searchParams.get("tab") || "capital-gains";
   const fy = parseInt(searchParams.get("fy") || String(currentFY()), 10);

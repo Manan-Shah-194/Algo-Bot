@@ -3,8 +3,10 @@ import { computeAdvancedMetrics } from "@/lib/risk/advanced-metrics";
 import { calculatePositionSize } from "@/lib/risk/position-sizing";
 import { computeDrawdownRecovery } from "@/lib/risk/recovery";
 import { runSimulation, PRESET_SCENARIOS } from "@/lib/risk-simulator";
+import { requireApproved } from "@/lib/api-auth";
 
 export async function GET(req: Request) {
+  const authError = await requireApproved(); if (authError) return authError;
   const { searchParams } = new URL(req.url);
   const tab = searchParams.get("tab") || "metrics";
 

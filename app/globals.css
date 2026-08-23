@@ -6,7 +6,141 @@ body {
   @apply bg-paper text-ink antialiased;
 }
 
-.dark body,
-:is(.dark) body {
-  @apply bg-navy-950 text-slate-100;
+.dark body {
+  background: #0B0F1A;
+  color: #C8D1DC;
+}
+
+/* ─── Minimal dark card treatment ─────────────────────────────────── */
+@layer components {
+  .input-glass {
+    @apply w-full px-3 py-2 rounded-lg text-sm transition-colors;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.10);
+    color: #C8D1DC;
+  }
+
+  .input-glass:focus {
+    outline: none;
+    border-color: rgba(99,102,241,0.45);
+    box-shadow: 0 0 0 2px rgba(99,102,241,0.08);
+  }
+
+  .btn-accent {
+    @apply inline-flex items-center gap-2 px-4 py-2 rounded-lg font-semibold text-sm text-white transition-colors;
+    background: #5457E5;
+  }
+
+  .btn-accent:hover {
+    background: #4649D0;
+  }
+
+  .btn-accent:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar { width: 4px; height: 4px; }
+  .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+  .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 4px; }
+}
+
+/* ─── Dark card surfaces — clean, no frosted glass ────────────────── */
+.dark .bg-navy-900,
+.dark .dark\:bg-navy-900 {
+  background: #111827 !important;
+}
+
+.dark .bg-navy-800,
+.dark .dark\:bg-navy-800 {
+  background: #1E2433 !important;
+}
+
+.dark .border-navy-700,
+.dark .dark\:border-navy-700 {
+  border-color: rgba(255,255,255,0.08) !important;
+}
+
+.dark .bg-navy-800\/50,
+.dark [class*="bg-navy-800"] {
+  background: #1A2030 !important;
+}
+
+.dark .shadow-card {
+  box-shadow: 0 1px 3px rgba(0,0,0,0.2), 0 0 0 1px rgba(255,255,255,0.04);
+}
+
+/* Dark mode inputs */
+.dark input[type="text"],
+.dark input[type="number"],
+.dark input[type="email"],
+.dark input[type="password"],
+.dark textarea,
+.dark select {
+  background: rgba(255,255,255,0.05) !important;
+  border-color: rgba(255,255,255,0.10) !important;
+  color: #C8D1DC !important;
+}
+
+.dark input:focus,
+.dark textarea:focus,
+.dark select:focus {
+  border-color: rgba(99,102,241,0.4) !important;
+  box-shadow: 0 0 0 2px rgba(99,102,241,0.08) !important;
+  outline: none !important;
+}
+
+/* Accent button override (gold → indigo) */
+.dark .bg-gold-500 {
+  background: #5457E5 !important;
+}
+
+.dark .hover\:bg-gold-600:hover {
+  background: #4649D0 !important;
+}
+
+.dark .text-gold-400 {
+  color: #8183F0 !important;
+}
+
+.dark .text-navy-600 {
+  color: #8183F0 !important;
+}
+
+/* Skeleton loader */
+@keyframes shimmer {
+  from { background-position: -200% 0; }
+  to { background-position: 200% 0; }
+}
+
+.skeleton {
+  background: linear-gradient(90deg,
+    rgba(255,255,255,0.03) 25%,
+    rgba(255,255,255,0.06) 50%,
+    rgba(255,255,255,0.03) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+
+::selection {
+  background: rgba(99,102,241,0.2);
+}
+
+/* Toast slide-in animation */
+@keyframes slideIn {
+  from { opacity: 0; transform: translateX(100%); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.animate-slide-in {
+  animation: slideIn 0.3s ease-out;
+}
+
+/* Line clamp utility */
+.line-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
