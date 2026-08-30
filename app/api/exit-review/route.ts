@@ -36,10 +36,11 @@ async function runWithConcurrency<T>(
 }
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const holdings = await all<{ ticker: string }>(
-      "SELECT DISTINCT ticker FROM holdings WHERE quantity > 0 ORDER BY ticker"
+      "SELECT DISTINCT ticker FROM holdings WHERE quantity > 0 AND user_id = ? ORDER BY ticker",
+      [auth.userId]
     );
 
     if (!holdings.length) {

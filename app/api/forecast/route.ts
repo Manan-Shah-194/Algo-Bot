@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const sp = req.nextUrl.searchParams;
     const horizon = Number(sp.get("horizon") || 12);

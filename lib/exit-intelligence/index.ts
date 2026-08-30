@@ -32,6 +32,14 @@ export interface PositionExitAnalysis {
   // Portfolio impact
   portfolio_weight: number;
   suggested_action: string;
+  // Smart profit advisor
+  profit_advisor: {
+    verdict: "SELL_NOW" | "HOLD_FOR_TARGET" | "TRAIL_STOP" | "NO_POSITION" | "IN_LOSS";
+    target_price: number | null;
+    target_pnl_pct: number | null;
+    stop_price: number | null;
+    reasoning: string;
+  } | null;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────
@@ -114,6 +122,98 @@ function extractSignals(exitPlan: ExitPlan, scoring: ScoringResult | null): Posi
   return { technical, fundamental, valuation };
 }
 
+function buildProfitAdvisor(
+  exitPlan: ExitPlan,
+  entryPrice: number,
+  currentPrice: number,
+  pnlPct: number
+): PositionExitAnalysis["profit_advisor"] {
+  if (entryPrice <= 0) return { verdict: "NO_POSITION", target_price: null, target_pnl_pct: null, stop_price: null, reasoning: "No entry price available" };
+  if (pnlPct < 0) {
+    return {
+      verdict: "IN_LOSS",
+      target_price: null,
+      target_pnl_pct: null,
+      stop_price: exitPlan.recommended_stop,
+      reasoning: `Down ${Math.abs(pnlPct).toFixed(1)}% from ₹${entryPrice.toFixed(2)}. ${exitPlan.summary}`,
+    };
+  }
+
+  // Find bullish signals in the exit plan
+  const bullishSignals = exitPlan.signals.filter(s => s.type === "bullish");
+  const bearishSignals = exitPlan.signals.filter(s => s.type === "bearish");
+  const bullishWeight = bullishSignals.reduce((sum, s) => sum + s.weight, 0);
+  const bearishWeight = bearishSignals.reduce((sum, s) => sum + Math.abs(s.weight), 0);
+
+  // Find the best target from levels
+  const targetLevels = exitPlan.levels
+    .filter(l => l.type === "target" && l.price > currentPrice)
+    .sort((a, b) => a.price - b.price);
+  const nearestTarget = targetLevels[0] ?? null;
+  const trailingStops = exitPlan.levels
+    .filter(l => (l.type === "trailing_stop" || l.type === "stop_loss") && l.price < currentPrice)
+    .sort((a, b) => b.price - a.price);
+  const bestStop = exitPlan.recommended_stop ?? trailingStops[0]?.price ?? null;
+
+  // Check for "HOLD FOR TARGET" signals from the smart exit signals
+  const holdForTarget = exitPlan.signals.find(s => s.signal.startsWith("HOLD FOR TARGET"));
+  const holdForBand = exitPlan.signals.find(s => s.signal.startsWith("HOLD —"));
+  const sellZone = exitPlan.signals.find(s => s.signal.startsWith("SELL ZONE"));
+
+  if (sellZone || bearishWeight > bullishWeight + 5) {
+    return {
+      verdict: "SELL_NOW",
+      target_price: null,
+      target_pnl_pct: pnlPct,
+      stop_price: bestStop,
+      reasoning: `Up ${pnlPct.toFixed(1)}% but momentum is fading (${bearishSignals.length} bearish vs ${bullishSignals.length} bullish signals). ${sellZone ? sellZone.detail : "Book profits now before gains erode."}`,
+    };
+  }
+
+  if (holdForTarget && nearestTarget) {
+    const targetPnl = ((nearestTarget.price - entryPrice) / entryPrice) * 100;
+    const extraUpside = ((nearestTarget.price - currentPrice) / currentPrice) * 100;
+    return {
+      verdict: "HOLD_FOR_TARGET",
+      target_price: nearestTarget.price,
+      target_pnl_pct: Math.round(targetPnl * 100) / 100,
+      stop_price: bestStop,
+      reasoning: `DON'T SELL YET! Up ${pnlPct.toFixed(1)}% but stock can reach ₹${nearestTarget.price.toFixed(2)} (+${extraUpside.toFixed(1)}% more = ${targetPnl.toFixed(1)}% total). ${holdForTarget.detail}. Set stop at ₹${bestStop?.toFixed(2) ?? "N/A"} to protect profits.`,
+    };
+  }
+
+  if (holdForBand && nearestTarget) {
+    const targetPnl = ((nearestTarget.price - entryPrice) / entryPrice) * 100;
+    return {
+      verdict: "HOLD_FOR_TARGET",
+      target_price: nearestTarget.price,
+      target_pnl_pct: Math.round(targetPnl * 100) / 100,
+      stop_price: bestStop,
+      reasoning: `Up ${pnlPct.toFixed(1)}% — stock still has room to run. Target ₹${nearestTarget.price.toFixed(2)} (${targetPnl.toFixed(1)}% gain). ${holdForBand.detail}. Protect with stop at ₹${bestStop?.toFixed(2) ?? "N/A"}.`,
+    };
+  }
+
+  if (bullishWeight > bearishWeight && nearestTarget) {
+    const targetPnl = ((nearestTarget.price - entryPrice) / entryPrice) * 100;
+    return {
+      verdict: "TRAIL_STOP",
+      target_price: nearestTarget.price,
+      target_pnl_pct: Math.round(targetPnl * 100) / 100,
+      stop_price: bestStop,
+      reasoning: `Up ${pnlPct.toFixed(1)}% with momentum still positive. Trail stop to ₹${bestStop?.toFixed(2) ?? "N/A"} and aim for ₹${nearestTarget.price.toFixed(2)} (${targetPnl.toFixed(1)}% total gain). If stop hits, you still lock in profits.`,
+    };
+  }
+
+  // Default: modest profit, mixed signals
+  return {
+    verdict: "TRAIL_STOP",
+    target_price: nearestTarget?.price ?? null,
+    target_pnl_pct: nearestTarget ? Math.round(((nearestTarget.price - entryPrice) / entryPrice) * 10000) / 100 : null,
+    stop_price: bestStop,
+    reasoning: `Up ${pnlPct.toFixed(1)}% with mixed signals. Set trailing stop at ₹${bestStop?.toFixed(2) ?? "N/A"} to lock in gains. ${nearestTarget ? `Next target ₹${nearestTarget.price.toFixed(2)}.` : "No clear upside target — book partial profits."}`,
+  };
+}
+
 async function buildAnalysis(
   ticker: string,
   entryPrice: number,
@@ -187,13 +287,14 @@ async function buildAnalysis(
     signals: extractSignals(exitPlan, scoring),
     portfolio_weight: totalPortfolioValue > 0 ? Math.round((currentValue / totalPortfolioValue) * 10000) / 100 : 0,
     suggested_action: buildSuggestedAction(classification, exitPlan),
+    profit_advisor: buildProfitAdvisor(exitPlan, entryPrice, currentPrice, pnlPct),
   };
 }
 
 // ── Public API ─────────────────────────────────────────────────────────
 
-export async function analyzeAllPositions(lossTolerance: number = 15): Promise<PositionExitAnalysis[]> {
-  const positions = await getAllPositions();
+export async function analyzeAllPositions(lossTolerance: number = 15, userId?: string): Promise<PositionExitAnalysis[]> {
+  const positions = await getAllPositions(userId);
   const active = positions.filter((p) => p.quantity > 0);
 
   if (active.length === 0) return [];
@@ -236,14 +337,14 @@ export async function analyzeAllPositions(lossTolerance: number = 15): Promise<P
   return results;
 }
 
-export async function analyzePosition(ticker: string, lossTolerance: number = 15): Promise<PositionExitAnalysis> {
-  const pos = await getPosition(ticker.toUpperCase());
+export async function analyzePosition(ticker: string, lossTolerance: number = 15, userId?: string): Promise<PositionExitAnalysis> {
+  const pos = await getPosition(ticker.toUpperCase(), userId);
   if (pos.quantity <= 0) throw new Error(`No active position in ${ticker}`);
 
   // Get portfolio value for weight
   let totalPortfolioValue = pos.invested;
   try {
-    const allPos = await getAllPositions();
+    const allPos = await getAllPositions(userId);
     const provider = getProvider();
     const quotes = await Promise.allSettled(allPos.filter((p) => p.quantity > 0).map((p) => provider.getQuote(p.ticker)));
     totalPortfolioValue = 0;

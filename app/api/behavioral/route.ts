@@ -29,7 +29,7 @@ import {
 } from "@/lib/social/peer-comparison";
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const tab = req.nextUrl.searchParams.get("tab") || "overview";
   const ticker = req.nextUrl.searchParams.get("ticker") || "";
 
@@ -103,7 +103,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const tab = req.nextUrl.searchParams.get("tab") || "";
 
   try {

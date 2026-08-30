@@ -15,13 +15,13 @@ function json(data: any, status = 200) {
 }
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const action = req.nextUrl.searchParams.get("action");
 
     // Legacy: no action param returns old alerts format
     if (!action) {
-      return NextResponse.json(await getAlerts());
+      return NextResponse.json(await getAlerts(50, auth.userId));
     }
 
     await ensureAlertTables();
@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     await ensureAlertTables();
     const action = req.nextUrl.searchParams.get("action") ?? "";
@@ -78,7 +78,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const action = req.nextUrl.searchParams.get("action");
 
@@ -86,7 +86,7 @@ export async function PATCH(req: NextRequest) {
     if (!action) {
       const body = await req.json().catch(() => ({}));
       if (body.all) {
-        await markAllRead();
+        await markAllRead(auth.userId);
         return NextResponse.json({ ok: true });
       }
       return NextResponse.json({ error: "pass {all: true}" }, { status: 400 });
@@ -108,7 +108,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     await ensureAlertTables();
     const action = req.nextUrl.searchParams.get("action");

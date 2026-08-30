@@ -52,15 +52,19 @@ export async function recordSignal(rec: Recommendation): Promise<void> {
   }
 }
 
-export async function getAlerts(limit = 50): Promise<{ alerts: Alert[]; unread: number }> {
+export async function getAlerts(limit = 50, userId?: string): Promise<{ alerts: Alert[]; unread: number }> {
   await ensureTables();
+
+  const userFilter = userId ? " AND user_id = ?" : "";
+  const userParams = userId ? [userId] : [];
 
   const relevantTickers = await all<{ ticker: string }>(
     `SELECT DISTINCT ticker FROM (
-       SELECT symbol AS ticker FROM fin_watchlist WHERE kind = 'stock'
+       SELECT symbol AS ticker FROM fin_watchlist WHERE kind = 'stock'${userFilter}
        UNION
-       SELECT ticker FROM holdings WHERE quantity > 0
-     )`
+       SELECT ticker FROM holdings WHERE quantity > 0${userFilter}
+     )`,
+    [...userParams, ...userParams]
   ).catch(() => [] as { ticker: string }[]);
 
   let alerts: Alert[];
@@ -82,7 +86,11 @@ export async function getAlerts(limit = 50): Promise<{ alerts: Alert[]; unread: 
   return { alerts, unread: unreadCount };
 }
 
-export async function markAllRead(): Promise<void> {
+export async function markAllRead(userId?: string): Promise<void> {
   await ensureTables();
-  await run("UPDATE alerts SET read = 1 WHERE read = 0");
+  if (userId) {
+    await run("UPDATE alerts SET read = 1 WHERE read = 0 AND user_id = ?", [userId]);
+  } else {
+    await run("UPDATE alerts SET read = 1 WHERE read = 0");
+  }
 }

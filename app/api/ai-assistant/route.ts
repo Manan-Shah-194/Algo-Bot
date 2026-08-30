@@ -8,7 +8,7 @@ import {
 } from "../../../lib/ai-assistant";
 
 export async function POST(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const body = await req.json();
     if (!body.query) {
@@ -26,7 +26,7 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const { searchParams } = new URL(req.url);
     const action = searchParams.get("action");
@@ -53,7 +53,7 @@ export async function GET(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");

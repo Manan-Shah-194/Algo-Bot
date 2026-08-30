@@ -21,11 +21,11 @@ export interface PortfolioSnapshot {
   market: MarketContextResult | null;
 }
 
-export async function fetchPortfolioSnapshot(): Promise<PortfolioSnapshot> {
+export async function fetchPortfolioSnapshot(userId?: string): Promise<PortfolioSnapshot> {
   const [summaryRes, riskRes, allocRes, marketRes] = await Promise.allSettled([
-    getPortfolioSummary(),
-    getPortfolioRisk(),
-    getPortfolioAllocation(),
+    getPortfolioSummary(userId),
+    getPortfolioRisk(userId),
+    getPortfolioAllocation(userId),
     getMarketContext(),
   ]);
 

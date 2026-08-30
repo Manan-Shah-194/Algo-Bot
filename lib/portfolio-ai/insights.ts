@@ -9,12 +9,12 @@ import { getProvider } from "../data-providers";
 import { ensureTables } from "../schema";
 import type { HoldingInsight, PerformanceSummary, PortfolioRecommendationSummary } from "./types";
 
-export async function buildHoldingInsights(): Promise<{
+export async function buildHoldingInsights(userId?: string): Promise<{
   holdings: HoldingInsight[];
   quotes: Record<string, number>;
 }> {
   await ensureTables();
-  const positions = await getAllPositions();
+  const positions = await getAllPositions(userId);
   const active = positions.filter(p => p.quantity > 0);
 
   if (active.length === 0) return { holdings: [], quotes: {} };

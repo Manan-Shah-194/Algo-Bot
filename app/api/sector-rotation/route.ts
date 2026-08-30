@@ -3,7 +3,7 @@ import { generateSectorRotation } from "../../../lib/sector-rotation";
 import { requireApproved } from "@/lib/api-auth";
 
 export async function GET() {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const report = await generateSectorRotation();
     return NextResponse.json(report);

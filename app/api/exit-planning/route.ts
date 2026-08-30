@@ -6,18 +6,18 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const { searchParams } = new URL(req.url);
     const ticker = searchParams.get("ticker");
     const tolerance = parseFloat(searchParams.get("tolerance") || "15") || 15;
 
     if (ticker) {
-      const analysis = await analyzePosition(ticker, tolerance);
+      const analysis = await analyzePosition(ticker, tolerance, auth.userId);
       return NextResponse.json(analysis);
     }
 
-    const analyses = await analyzeAllPositions(tolerance);
+    const analyses = await analyzeAllPositions(tolerance, auth.userId);
     return NextResponse.json({
       positions: analyses,
       meta: {

@@ -8,22 +8,22 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   await ensureTables();
   const ticker = new URL(req.url).searchParams.get("ticker")?.toUpperCase().trim();
   if (ticker) {
     const rules = await all<AlertRule>(
-      "SELECT * FROM alert_rules WHERE ticker = ? ORDER BY id DESC",
-      [ticker]
+      "SELECT * FROM alert_rules WHERE ticker = ? AND user_id = ? ORDER BY id DESC",
+      [ticker, auth.userId]
     );
     return NextResponse.json(rules);
   }
-  const rules = await all<AlertRule>("SELECT * FROM alert_rules ORDER BY id DESC");
+  const rules = await all<AlertRule>("SELECT * FROM alert_rules WHERE user_id = ? ORDER BY id DESC", [auth.userId]);
   return NextResponse.json(rules);
 }
 
 export async function POST(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   await ensureTables();
   const body = await req.json();
   const ticker = (body.ticker as string || "").toUpperCase().trim();
@@ -36,15 +36,15 @@ export async function POST(req: NextRequest) {
   }
 
   const rs = await run(
-    `INSERT INTO alert_rules (ticker, rule_type, threshold, cooldown_minutes)
-     VALUES (?, ?, ?, ?)`,
-    [ticker, ruleType, Number(body.threshold) || 0, Number(body.cooldown_minutes) || 60]
+    `INSERT INTO alert_rules (ticker, rule_type, threshold, cooldown_minutes, user_id)
+     VALUES (?, ?, ?, ?, ?)`,
+    [ticker, ruleType, Number(body.threshold) || 0, Number(body.cooldown_minutes) || 60, auth.userId]
   );
   return NextResponse.json({ ok: true, id: Number(rs.lastInsertRowid ?? 0) });
 }
 
 export async function PATCH(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   await ensureTables();
   const body = await req.json();
   const id = Number(body.id);
@@ -58,17 +58,17 @@ export async function PATCH(req: NextRequest) {
   if (body.cooldown_minutes !== undefined) { updates.push("cooldown_minutes = ?"); params.push(Number(body.cooldown_minutes)); }
 
   if (!updates.length) return NextResponse.json({ error: "nothing to update" }, { status: 400 });
-  params.push(id);
-  await run(`UPDATE alert_rules SET ${updates.join(", ")} WHERE id = ?`, params);
+  params.push(auth.userId, id);
+  await run(`UPDATE alert_rules SET ${updates.join(", ")} WHERE user_id = ? AND id = ?`, params);
   return NextResponse.json({ ok: true });
 }
 
 export async function DELETE(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   await ensureTables();
   const body = await req.json();
   const id = Number(body.id);
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
-  await run("DELETE FROM alert_rules WHERE id = ?", [id]);
+  await run("DELETE FROM alert_rules WHERE id = ? AND user_id = ?", [id, auth.userId]);
   return NextResponse.json({ ok: true });
 }

@@ -6,7 +6,7 @@ import { runSimulation, PRESET_SCENARIOS } from "@/lib/risk-simulator";
 import { requireApproved } from "@/lib/api-auth";
 
 export async function GET(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const { searchParams } = new URL(req.url);
   const tab = searchParams.get("tab") || "metrics";
 

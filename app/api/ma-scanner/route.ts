@@ -99,7 +99,7 @@ async function processOneTicker(ticker: string): Promise<MACrossoverEntry | null
 }
 
 export async function GET(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const { searchParams } = new URL(req.url);
   const singleTicker = searchParams.get("ticker");
   const universe = searchParams.get("universe") || "nifty50";

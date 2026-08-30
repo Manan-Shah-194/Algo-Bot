@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const sym = new URL(req.url).searchParams.get("sym") || "";
   if (!sym) return NextResponse.json({ error: "?sym= required" }, { status: 400 });
   try {

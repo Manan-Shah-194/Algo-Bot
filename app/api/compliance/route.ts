@@ -11,7 +11,7 @@ function currentFY(): number {
 }
 
 export async function GET(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const { searchParams } = new URL(req.url);
   const tab = searchParams.get("tab") || "capital-gains";
   const fy = parseInt(searchParams.get("fy") || String(currentFY()), 10);

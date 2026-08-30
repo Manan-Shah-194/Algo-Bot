@@ -7,10 +7,10 @@ import { analyzeAllocation } from "./allocation";
 import { analyzeRisk } from "./risk";
 import type { HealthRating, HoldingInsight, PortfolioHealthResult } from "./types";
 
-export async function analyzePortfolio(): Promise<PortfolioHealthResult> {
+export async function analyzePortfolio(userId?: string): Promise<PortfolioHealthResult> {
   const [snapshot, insightsResult] = await Promise.all([
-    fetchPortfolioSnapshot(),
-    buildHoldingInsights(),
+    fetchPortfolioSnapshot(userId),
+    buildHoldingInsights(userId),
   ]);
 
   const { holdings } = insightsResult;

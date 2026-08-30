@@ -1,4 +1,35 @@
-import { batch } from "./db";
+import { batch, run } from "./db";
+
+const USER_TABLES = [
+  "holdings", "portfolio_snapshots", "alerts", "alert_rules", "transactions",
+  "thesis", "research_notes", "knowledge_docs", "saved_strategies",
+  "copilot_conversations", "journal_entries", "watchlist_folders",
+  "watchlist_metadata", "ipo_watchlist", "ai_conversations", "diary_analysis",
+  "lessons_learned", "user_trade_rules", "behavior_trades", "behavior_scores",
+  "fin_watchlist", "unified_alert_rules", "unified_alert_events", "research_items",
+];
+
+async function migrateUserIds() {
+  for (const table of USER_TABLES) {
+    try {
+      await run(`ALTER TABLE ${table} ADD COLUMN user_id TEXT NOT NULL DEFAULT ''`);
+    } catch {
+      // column already exists
+    }
+  }
+}
+
+async function assignOrphanedData() {
+  const adminEmail = process.env.ADMIN_EMAIL;
+  if (!adminEmail) return;
+  for (const table of USER_TABLES) {
+    try {
+      await run(`UPDATE ${table} SET user_id = ? WHERE user_id = ''`, [adminEmail]);
+    } catch {
+      // table may not exist yet
+    }
+  }
+}
 
 let ensured: Promise<void> | null = null;
 
@@ -378,7 +409,7 @@ export function ensureTables(): Promise<void> {
           last_updated TEXT DEFAULT CURRENT_TIMESTAMP
         )`,
       },
-    ]).then(() => undefined);
+    ]).then(() => migrateUserIds()).then(() => assignOrphanedData()).then(() => undefined);
     ensured.catch(() => { ensured = null; });
   }
   return ensured;

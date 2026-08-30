@@ -122,6 +122,23 @@ function HoldingsGrid({
                 </span>
               </div>
               <UrgencyBar score={p.urgency_score} />
+              {p.profit_advisor && p.pnl_pct > 0 && (
+                <div className={`mt-2 px-2 py-1.5 rounded-lg text-xs font-semibold ${
+                  p.profit_advisor.verdict === "HOLD_FOR_TARGET"
+                    ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                    : p.profit_advisor.verdict === "SELL_NOW"
+                    ? "bg-red-500/15 text-red-400 border border-red-500/30"
+                    : "bg-blue-500/15 text-blue-400 border border-blue-500/30"
+                }`}>
+                  {p.profit_advisor.verdict === "HOLD_FOR_TARGET" && p.profit_advisor.target_price
+                    ? `HOLD → Target ₹${p.profit_advisor.target_price.toFixed(0)} (+${p.profit_advisor.target_pnl_pct?.toFixed(0)}%)`
+                    : p.profit_advisor.verdict === "SELL_NOW"
+                    ? "SELL NOW — Momentum Fading"
+                    : p.profit_advisor.target_price
+                    ? `TRAIL STOP → Target ₹${p.profit_advisor.target_price.toFixed(0)}`
+                    : "TRAIL STOP"}
+                </div>
+              )}
               <div className="text-xs text-gray-400 mt-2 line-clamp-1">{p.summary}</div>
             </button>
           );
@@ -190,6 +207,60 @@ function DeepDive({ position, onBack }: { position: PositionExitAnalysis; onBack
         </div>
         <p className="text-gray-300 text-sm">{p.summary}</p>
       </div>
+
+      {/* Profit Advisor */}
+      {p.profit_advisor && (
+        <div className={`rounded-xl p-5 border-2 mb-4 ${
+          p.profit_advisor.verdict === "HOLD_FOR_TARGET"
+            ? "bg-emerald-500/10 border-emerald-500/40"
+            : p.profit_advisor.verdict === "SELL_NOW"
+            ? "bg-red-500/10 border-red-500/40"
+            : p.profit_advisor.verdict === "IN_LOSS"
+            ? "bg-orange-500/10 border-orange-500/40"
+            : "bg-blue-500/10 border-blue-500/40"
+        }`}>
+          <div className="flex items-center gap-3 mb-3">
+            <span className={`text-xl ${
+              p.profit_advisor.verdict === "HOLD_FOR_TARGET" ? "text-emerald-400"
+                : p.profit_advisor.verdict === "SELL_NOW" ? "text-red-400"
+                : p.profit_advisor.verdict === "IN_LOSS" ? "text-orange-400"
+                : "text-blue-400"
+            }`}>
+              {p.profit_advisor.verdict === "HOLD_FOR_TARGET" ? "🚀" : p.profit_advisor.verdict === "SELL_NOW" ? "🔴" : p.profit_advisor.verdict === "IN_LOSS" ? "⚠️" : "🔵"}
+            </span>
+            <h3 className={`text-lg font-bold ${
+              p.profit_advisor.verdict === "HOLD_FOR_TARGET" ? "text-emerald-400"
+                : p.profit_advisor.verdict === "SELL_NOW" ? "text-red-400"
+                : p.profit_advisor.verdict === "IN_LOSS" ? "text-orange-400"
+                : "text-blue-400"
+            }`}>
+              {p.profit_advisor.verdict === "HOLD_FOR_TARGET" ? "DON'T SELL — HOLD FOR TARGET"
+                : p.profit_advisor.verdict === "SELL_NOW" ? "SELL NOW — BOOK PROFITS"
+                : p.profit_advisor.verdict === "TRAIL_STOP" ? "TRAIL YOUR STOP"
+                : p.profit_advisor.verdict === "IN_LOSS" ? "POSITION IN LOSS"
+                : "NO POSITION DATA"}
+            </h3>
+          </div>
+          <p className="text-gray-200 text-sm mb-3">{p.profit_advisor.reasoning}</p>
+          <div className="flex flex-wrap gap-4 text-sm">
+            {p.profit_advisor.target_price != null && (
+              <div>
+                <span className="text-gray-500">Target: </span>
+                <span className="text-white font-bold">₹{p.profit_advisor.target_price.toFixed(2)}</span>
+                {p.profit_advisor.target_pnl_pct != null && (
+                  <span className="text-emerald-400 ml-1">(+{p.profit_advisor.target_pnl_pct.toFixed(1)}%)</span>
+                )}
+              </div>
+            )}
+            {p.profit_advisor.stop_price != null && (
+              <div>
+                <span className="text-gray-500">Stop: </span>
+                <span className="text-white font-bold">₹{p.profit_advisor.stop_price.toFixed(2)}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Price Levels */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">

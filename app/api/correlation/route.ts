@@ -3,7 +3,7 @@ import { generateCorrelationReport } from "../../../lib/correlation";
 import { requireApproved } from "@/lib/api-auth";
 
 export async function GET() {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const report = await generateCorrelationReport();
     return NextResponse.json(report);

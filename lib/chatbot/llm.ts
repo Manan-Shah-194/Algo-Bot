@@ -25,7 +25,7 @@ export interface LLMProvider {
 
 // ── Gemini Provider ────────────────────────────────────────────────────────────
 
-const GEMINI_DEFAULT_MODEL = "gemini-2.5-flash";
+const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash";
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
 function getGeminiKey(): string {
@@ -99,7 +99,7 @@ export const geminiProvider: LLMProvider = {
 
 // ── Groq Provider ─────────────────────────────────────────────────────────────
 
-const GROQ_DEFAULT_MODEL = "llama-3.3-70b-versatile";
+const GROQ_DEFAULT_MODEL = "llama-4-scout-17b-16e-instruct";
 const GROQ_API_BASE = "https://api.groq.com/openai/v1/chat/completions";
 
 function getGroqKey(): string {

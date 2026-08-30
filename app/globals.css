@@ -2,58 +2,89 @@
 @tailwind components;
 @tailwind utilities;
 
-body {
-  @apply bg-paper text-ink antialiased;
+/* ─── Base typography — bump everything up ──────────────────────────── */
+@layer base {
+  html {
+    font-size: 16px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    @apply bg-paper text-ink;
+    line-height: 1.6;
+    letter-spacing: 0.01em;
+  }
+
+  /* Global font-size bumps: text-xs → 13px, text-sm → 14px */
+  .text-xs  { font-size: 0.8125rem !important; line-height: 1.4 !important; }
+  .text-sm  { font-size: 0.875rem !important; line-height: 1.5 !important; }
+  .text-base { font-size: 1rem !important; }
+  .text-\[10px\] { font-size: 0.75rem !important; }
+  .text-\[11px\] { font-size: 0.8125rem !important; }
 }
 
+/* ─── Dark mode root ────────────────────────────────────────────────── */
 .dark body {
-  background: #0B0F1A;
-  color: #C8D1DC;
+  background: #0a0e1a;
+  color: #d4dae6;
 }
 
-/* ─── Minimal dark card treatment ─────────────────────────────────── */
+/* ─── Premium card system ───────────────────────────────────────────── */
 @layer components {
   .input-glass {
-    @apply w-full px-3 py-2 rounded-lg text-sm transition-colors;
-    background: rgba(255,255,255,0.05);
+    @apply w-full px-3.5 py-2.5 rounded-xl text-sm transition-all duration-200;
+    background: rgba(255,255,255,0.06);
     border: 1px solid rgba(255,255,255,0.10);
-    color: #C8D1DC;
+    color: #d4dae6;
   }
 
   .input-glass:focus {
     outline: none;
-    border-color: rgba(99,102,241,0.45);
-    box-shadow: 0 0 0 2px rgba(99,102,241,0.08);
+    border-color: rgba(99,102,241,0.5);
+    box-shadow: 0 0 0 3px rgba(99,102,241,0.1);
+    background: rgba(255,255,255,0.08);
   }
 
   .btn-accent {
-    @apply inline-flex items-center gap-2 px-4 py-2 rounded-lg font-semibold text-sm text-white transition-colors;
-    background: #5457E5;
+    @apply inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm text-white transition-all duration-200;
+    background: linear-gradient(135deg, #5457E5 0%, #6366f1 100%);
+    box-shadow: 0 2px 8px rgba(84,87,229,0.25);
   }
 
   .btn-accent:hover {
-    background: #4649D0;
+    background: linear-gradient(135deg, #4649D0 0%, #5558e8 100%);
+    box-shadow: 0 4px 16px rgba(84,87,229,0.35);
+    transform: translateY(-1px);
+  }
+
+  .btn-accent:active {
+    transform: translateY(0);
   }
 
   .btn-accent:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
   }
 
-  .scrollbar-thin::-webkit-scrollbar { width: 4px; height: 4px; }
+  .scrollbar-thin::-webkit-scrollbar { width: 5px; height: 5px; }
   .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
-  .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 4px; }
+  .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 10px; }
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.2); }
 }
 
-/* ─── Dark card surfaces — clean, no frosted glass ────────────────── */
+/* ─── Dark card surfaces — layered depth system ─────────────────────── */
 .dark .bg-navy-900,
 .dark .dark\:bg-navy-900 {
   background: #111827 !important;
+  border-color: rgba(255,255,255,0.07);
 }
 
 .dark .bg-navy-800,
 .dark .dark\:bg-navy-800 {
-  background: #1E2433 !important;
+  background: #1a2036 !important;
 }
 
 .dark .border-navy-700,
@@ -63,40 +94,62 @@ body {
 
 .dark .bg-navy-800\/50,
 .dark [class*="bg-navy-800"] {
-  background: #1A2030 !important;
+  background: #1a2036 !important;
 }
 
+/* Subtle gradient on cards for depth */
 .dark .shadow-card {
-  box-shadow: 0 1px 3px rgba(0,0,0,0.2), 0 0 0 1px rgba(255,255,255,0.04);
+  box-shadow:
+    0 1px 2px rgba(0,0,0,0.3),
+    0 0 0 1px rgba(255,255,255,0.05),
+    inset 0 1px 0 rgba(255,255,255,0.03);
 }
 
-/* Dark mode inputs */
+.dark .shadow-cardhover,
+.dark .hover\:shadow-cardhover:hover {
+  box-shadow:
+    0 8px 24px rgba(0,0,0,0.35),
+    0 0 0 1px rgba(99,102,241,0.12),
+    inset 0 1px 0 rgba(255,255,255,0.04);
+}
+
+/* ─── Dark mode inputs — bigger, more spacious ──────────────────────── */
 .dark input[type="text"],
 .dark input[type="number"],
 .dark input[type="email"],
 .dark input[type="password"],
+.dark input[type="search"],
 .dark textarea,
 .dark select {
-  background: rgba(255,255,255,0.05) !important;
+  background: rgba(255,255,255,0.06) !important;
   border-color: rgba(255,255,255,0.10) !important;
-  color: #C8D1DC !important;
+  color: #d4dae6 !important;
+  border-radius: 0.75rem;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.875rem;
+}
+
+.dark select option {
+  background: #1a2036 !important;
+  color: #d4dae6 !important;
 }
 
 .dark input:focus,
 .dark textarea:focus,
 .dark select:focus {
-  border-color: rgba(99,102,241,0.4) !important;
-  box-shadow: 0 0 0 2px rgba(99,102,241,0.08) !important;
+  border-color: rgba(99,102,241,0.5) !important;
+  box-shadow: 0 0 0 3px rgba(99,102,241,0.1) !important;
+  background: rgba(255,255,255,0.08) !important;
   outline: none !important;
 }
 
-/* Accent button override (gold → indigo) */
+/* ─── Accent overrides ──────────────────────────────────────────────── */
 .dark .bg-gold-500 {
-  background: #5457E5 !important;
+  background: linear-gradient(135deg, #5457E5 0%, #6366f1 100%) !important;
 }
 
 .dark .hover\:bg-gold-600:hover {
-  background: #4649D0 !important;
+  background: linear-gradient(135deg, #4649D0 0%, #5558e8 100%) !important;
 }
 
 .dark .text-gold-400 {
@@ -107,7 +160,38 @@ body {
   color: #8183F0 !important;
 }
 
-/* Skeleton loader */
+/* ─── Better rounded corners on all cards ───────────────────────────── */
+.dark .rounded-xl {
+  border-radius: 1rem;
+}
+
+/* ─── Improved text colors — more readable ──────────────────────────── */
+.dark .text-slate-500,
+.dark .dark\:text-slate-500 {
+  color: #8896ab !important;
+}
+
+.dark .text-slate-400,
+.dark .dark\:text-slate-400 {
+  color: #9ca8bc !important;
+}
+
+.dark .text-slate-300,
+.dark .dark\:text-slate-300 {
+  color: #bfc8d6 !important;
+}
+
+.dark .text-slate-200,
+.dark .dark\:text-slate-200 {
+  color: #d4dae6 !important;
+}
+
+.dark .text-slate-100,
+.dark .dark\:text-slate-100 {
+  color: #e8ecf2 !important;
+}
+
+/* ─── Skeleton loader ───────────────────────────────────────────────── */
 @keyframes shimmer {
   from { background-position: -200% 0; }
   to { background-position: 200% 0; }
@@ -115,19 +199,19 @@ body {
 
 .skeleton {
   background: linear-gradient(90deg,
-    rgba(255,255,255,0.03) 25%,
-    rgba(255,255,255,0.06) 50%,
-    rgba(255,255,255,0.03) 75%
+    rgba(255,255,255,0.04) 25%,
+    rgba(255,255,255,0.08) 50%,
+    rgba(255,255,255,0.04) 75%
   );
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;
 }
 
 ::selection {
-  background: rgba(99,102,241,0.2);
+  background: rgba(99,102,241,0.25);
 }
 
-/* Toast slide-in animation */
+/* ─── Toast slide-in ────────────────────────────────────────────────── */
 @keyframes slideIn {
   from { opacity: 0; transform: translateX(100%); }
   to { opacity: 1; transform: translateX(0); }
@@ -137,10 +221,25 @@ body {
   animation: slideIn 0.3s ease-out;
 }
 
-/* Line clamp utility */
+/* ─── Line clamp ────────────────────────────────────────────────────── */
 .line-clamp-2 {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+/* ─── Global spacing bumps for common patterns ──────────────────────── */
+.dark .tracking-wide { letter-spacing: 0.06em; }
+.dark .tracking-widest { letter-spacing: 0.1em; }
+
+/* ─── Smoother transitions everywhere ───────────────────────────────── */
+.dark a, .dark button {
+  transition: all 0.2s ease;
+}
+
+/* ─── Better scrollbar for the whole page ───────────────────────────── */
+.dark ::-webkit-scrollbar { width: 8px; height: 8px; }
+.dark ::-webkit-scrollbar-track { background: #0a0e1a; }
+.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 10px; }
+.dark ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.18); }

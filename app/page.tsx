@@ -98,8 +98,8 @@ export default function Home() {
   const losers = [...movers].reverse().filter((m) => m.change_pct < 0).slice(0, 3);
 
   return (
-    <main className="max-w-6xl mx-auto px-4 py-6 font-sans">
-      <p className="text-slate-500 dark:text-slate-500 mb-6 text-center text-sm">
+    <main className="max-w-6xl mx-auto px-4 py-8 font-sans">
+      <p className="text-slate-500 dark:text-slate-400 mb-8 text-center text-base">
         Personal portfolio analysis and advisory for Indian markets (NSE/BSE)
       </p>
 
@@ -113,7 +113,7 @@ export default function Home() {
               href={`/stock/${sym}`}
               className="block p-4 bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 shadow-card hover:shadow-cardhover transition-shadow"
             >
-              <div className="text-xs text-slate-400 dark:text-slate-500 uppercase tracking-wide mb-1">{label}</div>
+              <div className="text-sm text-slate-400 dark:text-slate-400 uppercase tracking-wide mb-1.5 font-medium">{label}</div>
               {q ? (
                 <div className="flex items-baseline gap-2 flex-wrap">
                   <span className="text-xl font-bold text-navy-950 dark:text-slate-100">
@@ -134,7 +134,7 @@ export default function Home() {
       {/* Movers */}
       <div className="grid sm:grid-cols-2 gap-3 mb-8">
         <div className="bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 shadow-card p-4">
-          <h2 className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wide mb-3">Top Gainers</h2>
+          <h2 className="text-sm font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wide mb-3">Top Gainers</h2>
           {movers.length === 0 ? (
             <div className="text-sm text-slate-400 dark:text-slate-500 py-3">
               <div className="h-4 w-40 bg-slate-100 dark:bg-navy-800 rounded animate-pulse" />
@@ -156,7 +156,7 @@ export default function Home() {
           )}
         </div>
         <div className="bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 shadow-card p-4">
-          <h2 className="text-xs font-semibold text-red-500 dark:text-red-400 uppercase tracking-wide mb-3">Top Losers</h2>
+          <h2 className="text-sm font-semibold text-red-500 dark:text-red-400 uppercase tracking-wide mb-3">Top Losers</h2>
           {movers.length === 0 ? (
             <div className="text-sm text-slate-400 dark:text-slate-500 py-3">
               <div className="h-4 w-40 bg-slate-100 dark:bg-navy-800 rounded animate-pulse" />
@@ -183,7 +183,7 @@ export default function Home() {
       {news.length > 0 && (
         <div className="mb-8 bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 shadow-card p-4">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wide">Latest Headlines</h2>
+            <h2 className="text-sm font-semibold text-slate-400 dark:text-slate-400 uppercase tracking-wide">Latest Headlines</h2>
             <Link href="/news" className="text-xs text-accent-500 dark:text-accent-400 hover:underline">All news →</Link>
           </div>
           <div className="space-y-2.5">

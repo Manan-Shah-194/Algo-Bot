@@ -6,7 +6,7 @@ import { clearCache } from "../../../lib/cache";
 import { requireApproved } from "@/lib/api-auth";
 
 export async function GET(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   const action = searchParams.get("action");
@@ -77,7 +77,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const body = await req.json();
 
@@ -95,7 +95,7 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const body = await req.json();
     if (!body.id) return NextResponse.json({ error: "id required" }, { status: 400 });
@@ -108,7 +108,7 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });

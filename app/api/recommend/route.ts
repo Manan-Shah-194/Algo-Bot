@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const params = new URL(req.url).searchParams;
   const ticker = params.get("ticker")?.toUpperCase().trim();
   const universe = params.get("universe");

@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const url = new URL(req.url);
   const sym = url.searchParams.get("sym") || "";
   const event = url.searchParams.get("event") === "1";

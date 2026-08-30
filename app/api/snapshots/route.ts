@@ -6,10 +6,10 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
-    await captureDailySnapshot();
-    return NextResponse.json(await getSnapshots());
+    await captureDailySnapshot(auth.userId);
+    return NextResponse.json(await getSnapshots(auth.userId));
   } catch (e: any) {
     return NextResponse.json({ error: String(e?.message || e) }, { status: 500 });
   }

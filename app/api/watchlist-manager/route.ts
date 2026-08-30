@@ -3,7 +3,7 @@ import { getWatchlistAnalysis, getFolders, createFolder, deleteFolder, getMetada
 import { requireApproved } from "@/lib/api-auth";
 
 export async function GET(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const { searchParams } = new URL(req.url);
   const action = searchParams.get("action");
 
@@ -28,7 +28,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   try {
     const body = await req.json();
 
@@ -49,7 +49,7 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const { searchParams } = new URL(req.url);
   const folderId = searchParams.get("folder_id");
   if (!folderId) return NextResponse.json({ error: "folder_id required" }, { status: 400 });

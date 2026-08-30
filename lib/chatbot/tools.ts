@@ -409,11 +409,11 @@ export async function getRecommendationHistory(
 
 // ── getPortfolioSummary ─────────────────────────────────────────────────────
 
-export async function getPortfolioSummary(): Promise<ToolResult<PortfolioSummaryResult>> {
+export async function getPortfolioSummary(userId?: string): Promise<ToolResult<PortfolioSummaryResult>> {
   try {
     await ensureTables();
-    const positions = await getAllPositions();
-    const allTxs = await getTransactions(undefined, 5000);
+    const positions = await getAllPositions(userId);
+    const allTxs = await getTransactions(undefined, 5000, userId);
     const provider = getProvider();
 
     const activeTickers = positions.filter(p => p.quantity > 0).map(p => p.ticker);
@@ -496,12 +496,15 @@ export async function getPortfolioSummary(): Promise<ToolResult<PortfolioSummary
 
 // ── getPortfolioRisk ────────────────────────────────────────────────────────
 
-export async function getPortfolioRisk(): Promise<ToolResult<PortfolioRiskResult>> {
+export async function getPortfolioRisk(userId?: string): Promise<ToolResult<PortfolioRiskResult>> {
   try {
     await ensureTables();
-    const positions = await getAllPositions();
+    const positions = await getAllPositions(userId);
     const snapshots = await all<{ date: string; invested: number; current: number; pnl: number; nifty: number | null }>(
-      "SELECT date, invested, current, pnl, nifty FROM portfolio_snapshots ORDER BY date ASC"
+      userId
+        ? "SELECT date, invested, current, pnl, nifty FROM portfolio_snapshots WHERE user_id = ? ORDER BY date ASC"
+        : "SELECT date, invested, current, pnl, nifty FROM portfolio_snapshots ORDER BY date ASC",
+      userId ? [userId] : []
     );
     const provider = getProvider();
 
@@ -623,10 +626,10 @@ export async function getPortfolioRisk(): Promise<ToolResult<PortfolioRiskResult
 
 // ── getPortfolioAllocation ──────────────────────────────────────────────────
 
-export async function getPortfolioAllocation(): Promise<ToolResult<PortfolioAllocationResult>> {
+export async function getPortfolioAllocation(userId?: string): Promise<ToolResult<PortfolioAllocationResult>> {
   try {
     await ensureTables();
-    const positions = await getAllPositions();
+    const positions = await getAllPositions(userId);
     const provider = getProvider();
 
     const activeTickers = positions.filter(p => p.quantity > 0).map(p => p.ticker);

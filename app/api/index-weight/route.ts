@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const p = req.nextUrl.searchParams;
   const index = (p.get("index") || "NIFTY").toUpperCase();
   const predict = p.get("predict") === "1";

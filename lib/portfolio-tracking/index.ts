@@ -57,11 +57,11 @@ function priorityFromMeta(meta: WatchlistMetadata | null): "high" | "medium" | "
   return "medium";
 }
 
-export async function getTrackedStocks(): Promise<{ holdings: TrackedStock[]; watchlist: TrackedStock[] }> {
+export async function getTrackedStocks(userId = ""): Promise<{ holdings: TrackedStock[]; watchlist: TrackedStock[] }> {
   const provider = getProvider();
 
   // Get portfolio positions
-  const positions = await getAllPositions();
+  const positions = await getAllPositions(userId);
   const positionMap = new Map<string, PortfolioPosition>();
   for (const p of positions) {
     if (p.quantity > 0) positionMap.set(p.ticker, p);
@@ -71,7 +71,8 @@ export async function getTrackedStocks(): Promise<{ holdings: TrackedStock[]; wa
   let watchlistSymbols: string[] = [];
   try {
     const rows = await all<{ symbol: string; kind: string }>(
-      "SELECT symbol, kind FROM fin_watchlist WHERE kind = 'stock'"
+      "SELECT symbol, kind FROM fin_watchlist WHERE kind = 'stock' AND user_id = ?",
+      [userId]
     );
     watchlistSymbols = rows.map(r => r.symbol);
   } catch { /* table may not exist */ }

@@ -7,7 +7,7 @@ import { getPatternAccuracyStats, riskRewardAnalysis } from "@/lib/patterns/patt
 import { requireApproved } from "@/lib/api-auth";
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const tab = req.nextUrl.searchParams.get("tab") || "patterns";
   const ticker = req.nextUrl.searchParams.get("ticker") || "";
 

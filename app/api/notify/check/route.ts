@@ -19,25 +19,25 @@ interface Notification {
 }
 
 export async function GET() {
-  const authError = await requireApproved();
-  if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
 
   try {
     const notifications: Notification[] = [];
     const now = new Date().toISOString();
 
     const holdings = await all(
-      "SELECT ticker, quantity, avg_buy_price FROM holdings"
+      "SELECT ticker, quantity, avg_buy_price FROM holdings WHERE user_id = ?",
+      [auth.userId]
     ) as { ticker: string; quantity: number; avg_buy_price: number }[];
 
     const watchlist = await all(
-      "SELECT symbol FROM watchlist WHERE kind = 'stock'"
+      "SELECT symbol FROM fin_watchlist WHERE kind = 'stock' AND user_id = ?",
+      [auth.userId]
     ) as { symbol: string }[];
 
     const holdingTickers = new Set(holdings.map(h => h.ticker.toUpperCase()));
     const provider = getProvider();
 
-    // Check holdings for sell signals
     await Promise.allSettled(
       holdings.map(async (h) => {
         try {
@@ -50,7 +50,6 @@ export async function GET() {
 
           const pnlPct = ((quote.ltp - h.avg_buy_price) / h.avg_buy_price) * 100;
 
-          // Sell signal on held stock
           if (rec.call === "Sell" && rec.confidence >= 60) {
             notifications.push({
               id: `sell_${h.ticker}_${Date.now()}`,
@@ -64,7 +63,6 @@ export async function GET() {
             });
           }
 
-          // Stop loss warning (>15% loss)
           if (pnlPct <= -15) {
             notifications.push({
               id: `stoploss_${h.ticker}_${Date.now()}`,
@@ -78,7 +76,6 @@ export async function GET() {
             });
           }
 
-          // Target hit (>30% profit)
           if (pnlPct >= 30 && rec.call !== "Buy") {
             notifications.push({
               id: `target_${h.ticker}_${Date.now()}`,
@@ -95,7 +92,6 @@ export async function GET() {
       })
     );
 
-    // Check watchlist for buy signals (only stocks NOT in portfolio)
     const watchlistOnly = watchlist.filter(w => !holdingTickers.has(w.symbol.toUpperCase()));
 
     await Promise.allSettled(
@@ -121,7 +117,6 @@ export async function GET() {
       })
     );
 
-    // Sort by priority
     const priorityOrder = { critical: 0, high: 1, medium: 2, low: 3 };
     notifications.sort((a, b) => priorityOrder[a.priority] - priorityOrder[b.priority]);
 

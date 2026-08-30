@@ -125,7 +125,7 @@ export default function Navbar() {
   return (
     <>
       <nav className="border-b border-slate-200 dark:border-navy-700 bg-white dark:bg-navy-900 sticky top-0 z-50">
-        <div className="max-w-6xl mx-auto px-4 flex items-center justify-between h-14">
+        <div className="max-w-6xl mx-auto px-4 flex items-center justify-between h-16">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setSidebarOpen(true)}
@@ -137,7 +137,7 @@ export default function Navbar() {
               </svg>
             </button>
 
-            <Link href="/" className="font-bold text-navy-950 dark:text-accent-400 text-lg shrink-0">
+            <Link href="/" className="font-bold text-navy-950 dark:text-accent-400 text-xl shrink-0">
               Stock Advisor
             </Link>
           </div>
@@ -255,8 +255,8 @@ export default function Navbar() {
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         } flex flex-col`}
       >
-        <div className="flex items-center justify-between px-5 h-14 border-b border-slate-200 dark:border-navy-700 shrink-0">
-          <span className="font-semibold text-navy-950 dark:text-white text-sm">Navigation</span>
+        <div className="flex items-center justify-between px-5 h-16 border-b border-slate-200 dark:border-navy-700 shrink-0">
+          <span className="font-semibold text-navy-950 dark:text-white text-base">Navigation</span>
           <button
             onClick={() => setSidebarOpen(false)}
             className="p-1.5 rounded-lg text-slate-500 hover:text-slate-200 transition-colors"
@@ -277,7 +277,7 @@ export default function Navbar() {
         <div className="flex-1 overflow-y-auto overscroll-contain py-3 px-3 space-y-5">
           {SIDEBAR_SECTIONS.map((section) => (
             <div key={section.title}>
-              <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest px-2 mb-1.5">
+              <div className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest px-2 mb-2">
                 {section.title}
               </div>
               <div className="space-y-0.5">

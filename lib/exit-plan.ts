@@ -304,6 +304,48 @@ function detectSignals(
     }
   }
 
+  // 11. Smart profit-maximizing: can the stock go higher?
+  if (entryPrice != null && entryPrice > 0 && price > entryPrice) {
+    const pnlPct = ((price - entryPrice) / entryPrice) * 100;
+    const resistance = ind.supportResistance?.nearestResistance;
+    const upperBB = ind.bollingerBands?.upper;
+    const sma20Above = ind.sma20 != null && price > ind.sma20;
+    const sma50Above = ind.sma50 != null && price > ind.sma50;
+    const rsiHealthy = ind.rsi14 != null && ind.rsi14 >= 45 && ind.rsi14 < 70;
+    const macdBullish = ind.macd && (ind.macd.crossover === "bullish" || ind.macd.histogram > 0);
+    const volumeStrong = ind.volumeRatio != null && ind.volumeRatio >= 0.8;
+    const obvRising = ind.obvTrend === "rising";
+
+    const bullishCount = [sma20Above, sma50Above, rsiHealthy, macdBullish, volumeStrong, obvRising].filter(Boolean).length;
+
+    if (bullishCount >= 4 && resistance && resistance > price) {
+      const targetPnl = ((resistance - entryPrice) / entryPrice) * 100;
+      const extraUpside = ((resistance - price) / price) * 100;
+      signals.push({
+        signal: "HOLD FOR TARGET — Momentum Strong",
+        type: "bullish",
+        weight: 7,
+        detail: `Up ${pnlPct.toFixed(1)}% but ${bullishCount}/6 indicators bullish. Next resistance ₹${resistance.toFixed(2)} (+${extraUpside.toFixed(1)}% from here, ${targetPnl.toFixed(1)}% from entry). Don't sell yet — wait for ₹${resistance.toFixed(2)}`,
+      });
+    } else if (bullishCount >= 3 && upperBB && upperBB > price) {
+      const extraUpside = ((upperBB - price) / price) * 100;
+      signals.push({
+        signal: "HOLD — Room to Upper Band",
+        type: "bullish",
+        weight: 5,
+        detail: `Up ${pnlPct.toFixed(1)}% with ${bullishCount}/6 bullish indicators. Upper BB at ₹${upperBB.toFixed(2)} (+${extraUpside.toFixed(1)}% away). Stock has room to run — trail stop don't sell`,
+      });
+    } else if (bullishCount <= 2 && pnlPct >= 10) {
+      const stopPrice = ind.sma20 ?? (ind.atr14 != null ? price - 2 * ind.atr14 : entryPrice * 1.05);
+      signals.push({
+        signal: "SELL ZONE — Momentum Fading",
+        type: "bearish",
+        weight: -5,
+        detail: `Up ${pnlPct.toFixed(1)}% but only ${bullishCount}/6 indicators bullish — momentum fading. Book profits now or set tight stop at ₹${stopPrice?.toFixed(2)}`,
+      });
+    }
+  }
+
   return signals;
 }
 
@@ -566,7 +608,8 @@ export async function computeExitPlan(
   ticker: string,
   entryPrice?: number | null,
   quantity?: number | null,
-  lossTolerance: number = 15
+  lossTolerance: number = 15,
+  userId?: string
 ): Promise<ExitPlan> {
   const bars = await fetchHistoryOHLCV(ticker);
   if (bars.length < 20) throw new Error("Insufficient price data");
@@ -582,16 +625,17 @@ export async function computeExitPlan(
   if (resolvedEntry == null) {
     try {
       const { one } = await import("./db");
-      const holding = await one<{ avg_buy_price: number; quantity: number }>(
-        "SELECT avg_buy_price, quantity FROM holdings WHERE ticker = ? AND quantity > 0 LIMIT 1",
-        [ticker.toUpperCase()]
-      );
+      const holdingQuery = userId
+        ? "SELECT avg_buy_price, quantity FROM holdings WHERE ticker = ? AND quantity > 0 AND user_id = ? LIMIT 1"
+        : "SELECT avg_buy_price, quantity FROM holdings WHERE ticker = ? AND quantity > 0 LIMIT 1";
+      const holdingParams = userId ? [ticker.toUpperCase(), userId] : [ticker.toUpperCase()];
+      const holding = await one<{ avg_buy_price: number; quantity: number }>(holdingQuery, holdingParams);
       if (holding) {
         resolvedEntry = holding.avg_buy_price;
         resolvedQty = resolvedQty ?? holding.quantity;
       } else {
         const { getPosition } = await import("./transactions");
-        const pos = await getPosition(ticker.toUpperCase());
+        const pos = await getPosition(ticker.toUpperCase(), userId);
         if (pos.quantity > 0) {
           resolvedEntry = pos.avg_cost;
           resolvedQty = resolvedQty ?? pos.quantity;

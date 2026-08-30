@@ -6,18 +6,18 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const ticker = new URL(req.url).searchParams.get("ticker")?.toUpperCase().trim();
-  const txs = await getTransactions(ticker || undefined);
+  const txs = await getTransactions(ticker || undefined, 200, auth.userId);
   return NextResponse.json(txs);
 }
 
 export async function POST(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const body = await req.json();
 
   if (body.action === "migrate") {
-    const count = await migrateHoldingsToTransactions();
+    const count = await migrateHoldingsToTransactions(auth.userId);
     return NextResponse.json({ ok: true, migrated: count });
   }
 
@@ -43,18 +43,18 @@ export async function POST(req: NextRequest) {
     fees: Number(body.fees) || 0,
     date: body.date || new Date().toISOString().slice(0, 10),
     notes: body.notes,
-  });
+  }, auth.userId);
 
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
   return NextResponse.json(result);
 }
 
 export async function DELETE(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const body = await req.json();
   const id = Number(body.id);
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
-  const result = await deleteTransaction(id);
+  const result = await deleteTransaction(id, auth.userId);
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
   return NextResponse.json(result);
 }

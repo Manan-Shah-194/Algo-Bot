@@ -32,7 +32,7 @@ async function runWithConcurrency<T>(
 }
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const params = new URL(req.url).searchParams;
   const tickersParam = params.get("tickers");
 

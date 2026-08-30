@@ -12,11 +12,12 @@ const ENSURE_TABLE = `CREATE TABLE IF NOT EXISTS fin_watchlist (
   symbol TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'stock',
   added_at TEXT DEFAULT (datetime('now')),
-  UNIQUE(symbol, kind)
+  user_id TEXT NOT NULL DEFAULT '',
+  UNIQUE(symbol, kind, user_id)
 )`;
 
 export async function GET(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const action = req.nextUrl.searchParams.get("action") ?? "all";
 
   if (action === "health") {
@@ -26,22 +27,20 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ticker: ticker.toUpperCase(), health_score: score });
   }
 
-  // action=all
-  const data = await getTrackedStocks();
+  const data = await getTrackedStocks(auth.userId);
   return NextResponse.json(data);
 }
 
 export async function POST(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   await run(ENSURE_TABLE);
   const body = await req.json();
   const ticker = (body.ticker as string || "").toUpperCase().trim();
   if (!ticker) return NextResponse.json({ error: "ticker required" }, { status: 400 });
 
   try {
-    await run("INSERT OR IGNORE INTO fin_watchlist (symbol, kind) VALUES (?, 'stock')", [ticker]);
+    await run("INSERT OR IGNORE INTO fin_watchlist (symbol, kind, user_id) VALUES (?, 'stock', ?)", [ticker, auth.userId]);
 
-    // Update metadata if folder/tags/priority provided
     if (body.folder || body.tags || body.priority) {
       await updateMetadata(ticker, {
         tags: body.tags ?? [],
@@ -56,7 +55,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   const body = await req.json();
   const ticker = (body.ticker as string || "").toUpperCase().trim();
   if (!ticker) return NextResponse.json({ error: "ticker required" }, { status: 400 });
@@ -73,11 +72,11 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   await run(ENSURE_TABLE);
   const ticker = req.nextUrl.searchParams.get("ticker")?.toUpperCase().trim();
   if (!ticker) return NextResponse.json({ error: "ticker required" }, { status: 400 });
 
-  await run("DELETE FROM fin_watchlist WHERE symbol = ? AND kind = 'stock'", [ticker]);
+  await run("DELETE FROM fin_watchlist WHERE symbol = ? AND kind = 'stock' AND user_id = ?", [ticker, auth.userId]);
   return NextResponse.json({ ok: true });
 }

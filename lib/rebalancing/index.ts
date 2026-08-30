@@ -24,14 +24,15 @@ export type { RebalancePlan, RebalanceAction, RebalanceConstraints } from "./typ
 
 export async function generateRebalancePlan(
   overrides?: Partial<RebalanceConstraints>,
-  cashAvailable = 0
+  cashAvailable = 0,
+  userId?: string
 ): Promise<RebalancePlan> {
   const constraints: RebalanceConstraints = { ...DEFAULT_CONSTRAINTS, ...overrides };
 
   // Gather all data from existing engines in parallel
   const [snapshot, insightsResult] = await Promise.all([
-    fetchPortfolioSnapshot(),
-    buildHoldingInsights(),
+    fetchPortfolioSnapshot(userId),
+    buildHoldingInsights(userId),
   ]);
 
   const { holdings, quotes } = insightsResult;

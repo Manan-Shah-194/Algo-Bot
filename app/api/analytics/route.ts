@@ -10,21 +10,22 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const authError = await requireApproved(); if (authError) return authError;
+  const auth = await requireApproved(); if (auth.error) return auth.error;
   await ensureTables();
 
   const [txPositions, allTxs, snapshots, holdingsRows] = await Promise.all([
-    getAllPositions(),
-    getTransactions(undefined, 5000),
+    getAllPositions(auth.userId),
+    getTransactions(undefined, 5000, auth.userId),
     all<{ date: string; invested: number; current: number; pnl: number; nifty: number | null }>(
-      "SELECT date, invested, current, pnl, nifty FROM portfolio_snapshots ORDER BY date ASC"
+      "SELECT date, invested, current, pnl, nifty FROM portfolio_snapshots WHERE user_id = ? ORDER BY date ASC",
+      [auth.userId]
     ),
     all<{ id: number; ticker: string; exchange: string; quantity: number; avg_buy_price: number }>(
-      "SELECT id, ticker, exchange, quantity, avg_buy_price FROM holdings WHERE quantity > 0"
+      "SELECT id, ticker, exchange, quantity, avg_buy_price FROM holdings WHERE quantity > 0 AND user_id = ?",
+      [auth.userId]
     ),
   ]);
 
-  // Merge: use transaction-based positions if available, otherwise fall back to holdings table
   const txTickers = new Set(txPositions.filter(p => p.quantity > 0).map(p => p.ticker));
   const holdingPositions = holdingsRows
     .filter(h => !txTickers.has(h.ticker))
@@ -85,7 +86,6 @@ export async function GET() {
     return v != null && isFinite(v) ? v : null;
   }
 
-  // XIRR
   let xirrVal: number | null = null;
   if (allTxs.length >= 1 && totalCurrent > 0) {
     const cashflows: { date: Date; amount: number }[] = [];
@@ -101,7 +101,6 @@ export async function GET() {
     xirrVal = xirr(cashflows);
   }
 
-  // Max drawdown from snapshots
   let maxDrawdown = 0;
   if (snapshots.length >= 2) {
     let peak = snapshots[0].current;
@@ -112,7 +111,6 @@ export async function GET() {
     }
   }
 
-  // Volatility from snapshots
   let volatility: number | null = null;
   let sharpe: number | null = null;
   if (snapshots.length >= 10) {
@@ -132,7 +130,6 @@ export async function GET() {
     }
   }
 
-  // Portfolio beta from snapshots vs nifty
   let portfolioBeta: number | null = null;
   if (snapshots.length >= 10) {
     const portReturns: number[] = [];
@@ -158,7 +155,6 @@ export async function GET() {
     }
   }
 
-  // NIFTY return
   let niftyReturn: number | null = null;
   if (snapshots.length >= 2) {
     const first = snapshots[0].nifty;
@@ -168,7 +164,6 @@ export async function GET() {
     }
   }
 
-  // Concentration
   const totalValue = positionValues.reduce((s, p) => s + p.value, 0);
   const sorted = [...positionValues].sort((a, b) => b.value - a.value);
   const largestPosition = sorted.length > 0 && totalValue > 0
@@ -178,7 +173,6 @@ export async function GET() {
     ? (sorted.slice(0, 3).reduce((s, p) => s + p.value, 0) / totalValue) * 100
     : 0;
 
-  // Sector allocation
   const sectorValues: Record<string, number> = {};
   for (const pv of positionValues) {
     const sector = sectors[pv.ticker] || "Unknown";

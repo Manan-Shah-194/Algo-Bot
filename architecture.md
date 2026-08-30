@@ -13,9 +13,10 @@ Next.js 14 App Router application for AI-powered Indian stock market portfolio m
 - **Charts**: lightweight-charts v5
 
 ## Design System
-Warm dark theme — rich dark blues, subtle card borders, no heavy glass morphism:
-- **Background**: `#0B0F1A` (navy-950) — warm dark blue, not pure black
-- **Cards**: `bg-navy-900` (#111827) solid, `border-navy-700` (rgba(255,255,255,0.08)), subtle `shadow-card`
+Warm dark theme — rich dark blues, subtle card borders, premium feel:
+- **Background**: `#0a0e1a` (navy-950) — deep warm navy
+- **Cards**: `bg-navy-900` (#111827) solid, `border-navy-700` (rgba(255,255,255,0.08)), inset-highlight `shadow-card`
+- **Font sizes**: Global CSS bumps text-xs to 13px, text-sm to 14px for readability
 - **Card surfaces**: `bg-navy-800` (#1E2433), hover/border: `navy-700` (#2A3142)
 - **Accent**: Indigo `#5457E5` / `#8183F0` (accent-500/400, replaces legacy gold)
 - **Gains**: Emerald `#34D399`, Losses: Rose `#F43F5E`
@@ -62,6 +63,11 @@ CREATE TABLE auth_users (
 );
 ```
 
+## User Data Isolation
+All user-specific tables include a `user_id TEXT` column (set to the user's email from the session). API routes extract the userId via `requireApproved()` from `lib/api-auth.ts` which returns `{ error, userId }`. Every query on user-specific tables (holdings, fin_watchlist, alert_rules, thesis, transactions, portfolio_snapshots, journal_entries, etc.) filters by `user_id = ?` to ensure strict per-user data isolation.
+
+Migration: `lib/schema.ts` runs `ALTER TABLE ... ADD COLUMN user_id TEXT NOT NULL DEFAULT ''` on all user-specific tables to support existing databases. New rows always set `user_id` explicitly from the auth session.
+
 ## Help Widget
 `components/HelpWidget.tsx` — floating `?` button at bottom-right on every page.
 - Uses `usePathname()` to look up contextual help from `lib/help-content.ts`
@@ -69,6 +75,15 @@ CREATE TABLE auth_users (
 - Click `?` → slides up a panel with collapsible sections
 - Press Escape or click outside to close
 - Auto-resets on route change
+
+## Smart Profit Advisor (Exit Intelligence)
+`lib/exit-plan.ts` signal #11 + `lib/exit-intelligence/index.ts` `buildProfitAdvisor()`:
+- Analyzes each holding's profit potential using 6 technical indicators (SMA20/50, RSI, MACD, Volume, OBV)
+- **HOLD_FOR_TARGET**: 4+ bullish indicators + resistance above → "Don't sell yet, target ₹X"
+- **SELL_NOW**: Bearish signals dominate → "Book profits, momentum fading"
+- **TRAIL_STOP**: Mixed signals → "Set stop at ₹X, aim for ₹Y"
+- Shows target price, stop price, and detailed reasoning on the Exit Intelligence page
+- Prevents premature selling (e.g., selling at +15% when stock can reach +25%)
 
 ## Inline Tutorial Explainers
 Stock detail page (`app/stock/[symbol]/`) has `?` buttons on every major section that open collapsible educational panels explaining concepts for non-technical users:

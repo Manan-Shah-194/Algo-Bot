@@ -13,28 +13,24 @@ export interface Snapshot {
   created_at: string;
 }
 
-// IST calendar date — snapshots key on the trading day, not the server's TZ
 export function istToday(): string {
   return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
-/**
- * Record today's portfolio value once per IST day. Safe to call on every
- * request — returns immediately if today's row already exists or there are
- * no holdings. Never throws (a failed snapshot must not break the caller).
- */
-export async function captureDailySnapshot(): Promise<void> {
+export async function captureDailySnapshot(userId?: string): Promise<void> {
   try {
     await ensureTables();
     const today = istToday();
+    const uid = userId || "";
     const existing = await one(
-      "SELECT id FROM portfolio_snapshots WHERE date = ?",
-      [today]
+      "SELECT id FROM portfolio_snapshots WHERE date = ? AND user_id = ?",
+      [today, uid]
     );
     if (existing) return;
 
     const holdings = await all<{ ticker: string; quantity: number; avg_buy_price: number }>(
-      "SELECT ticker, quantity, avg_buy_price FROM holdings"
+      "SELECT ticker, quantity, avg_buy_price FROM holdings WHERE user_id = ?",
+      [uid]
     );
     if (!holdings.length) return;
 
@@ -52,7 +48,7 @@ export async function captureDailySnapshot(): Promise<void> {
     const breakdown: Record<string, number> = {};
     for (const h of holdings) {
       invested += h.avg_buy_price * h.quantity;
-      const ltp = quotes[h.ticker] ?? h.avg_buy_price; // fall back if quote failed
+      const ltp = quotes[h.ticker] ?? h.avg_buy_price;
       const value = ltp * h.quantity;
       current += value;
       breakdown[h.ticker] = (breakdown[h.ticker] ?? 0) + value;
@@ -62,20 +58,21 @@ export async function captureDailySnapshot(): Promise<void> {
     try {
       nifty = (await provider.getQuote("NIFTY")).ltp;
     } catch {
-      // NIFTY quote is supplementary — snapshot proceeds without it
+      // NIFTY quote is supplementary
     }
 
     await run(
-      `INSERT OR IGNORE INTO portfolio_snapshots (date, invested, current, pnl, nifty, breakdown)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [today, invested, current, current - invested, nifty, JSON.stringify(breakdown)]
+      `INSERT OR IGNORE INTO portfolio_snapshots (date, invested, current, pnl, nifty, breakdown, user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [today, invested, current, current - invested, nifty, JSON.stringify(breakdown), uid]
     );
   } catch (e) {
     console.error("snapshot capture failed:", e);
   }
 }
 
-export async function getSnapshots(): Promise<Snapshot[]> {
+export async function getSnapshots(userId?: string): Promise<Snapshot[]> {
   await ensureTables();
-  return all<Snapshot>("SELECT * FROM portfolio_snapshots ORDER BY date ASC");
+  const uid = userId || "";
+  return all<Snapshot>("SELECT * FROM portfolio_snapshots WHERE user_id = ? ORDER BY date ASC", [uid]);
 }
