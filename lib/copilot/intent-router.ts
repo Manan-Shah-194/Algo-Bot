@@ -22,6 +22,23 @@ const INTENT_PATTERNS: { intent: CopilotIntent; patterns: RegExp[]; entityExtrac
     entityExtractors: { ticker_a: /compare\s+(\w+)/i, ticker_b: /(?:and|vs|with|&)\s+(\w+)/i },
   },
   {
+    intent: "buy_analysis",
+    patterns: [
+      /bought\s+(\w+)\s+at\s+[\d.]+/i,
+      /purchased\s+(\w+)\s+at\s+[\d.]+/i,
+      /entry\s+(?:price|at)\s+[\d.]+.*(\w+)/i,
+      /(\w+)\s+bought\s+at\s+[\d.]+/i,
+      /good\s+(?:buy|entry)\s+at\s+[\d.]+/i,
+      /(?:should\s+i|till\s+when|how\s+long)\s+.*(?:hold|sell|exit|keep)/i,
+      /(?:hold|sell|exit)\s+or\s+(?:hold|sell|exit)/i,
+      /keep\s+holding/i,
+    ],
+    entityExtractors: {
+      ticker: /\b([A-Z]{2,15})\b/,
+      buy_price: /(?:at|price)\s+([\d.]+)/i,
+    },
+  },
+  {
     intent: "stock_analysis",
     patterns: [
       /(?:analyse|analyze|analysis|review)\s+(\w+)/i,
@@ -187,7 +204,28 @@ export function detectIntent(query: string): IntentMatch {
 
         const tickerMatch = upperQuery.match(/\b([A-Z]{2,15})\b/g);
         if (tickerMatch && !entities.ticker) {
-          const commonWords = new Set(["THE", "AND", "FOR", "WHY", "HOW", "WHAT", "TELL", "ABOUT", "WITH", "MY", "IS", "ARE", "DO", "DOES", "CAN", "SHOULD", "WHICH", "TODAY", "BUY", "SELL", "HOLD", "VS", "COMPARE", "ANALYSE", "ANALYZE", "EXPLAIN", "PORTFOLIO", "STOCK", "SHARE", "SECTOR", "MARKET", "RISK", "ANY", "NEW", "ME"]);
+          const commonWords = new Set([
+          "THE","AND","FOR","BUT","FROM","INTO","WITH","ABOUT","AFTER","BEFORE",
+          "MY","ME","HIS","HER","YOUR","THIS","THAT","THESE","THOSE","WHO","WHICH",
+          "WHAT","WHERE","WHEN","WHY","HOW","MUCH","MANY",
+          "IS","ARE","WAS","WERE","WILL","WOULD","COULD","HAS","HAD","HAVE",
+          "DO","DOES","DID","CAN","MAY","SHOULD","NEED","GET","MAKE","GIVE","TAKE",
+          "THINK","KNOW","WANT","LIKE","TELL","SAID","KEEP","FIND","SHOW","TRY",
+          "BUY","SELL","HOLD","BOUGHT","SOLD","HOLDING","SELLING","BUYING",
+          "INVEST","INVESTED","TRADE","TRADED","TRADING","BOOK","BOOKED",
+          "EXIT","ENTER","TARGET","ADD","ADDED","SET","RUN","PUT","MOVE","STOP",
+          "ANALYSE","ANALYZE","ANALYSIS","EXPLAIN","COMPARE","REVIEW","CHECK",
+          "PLEASE","JUST","ALSO","ONLY","STILL","VERY","NOW","RIGHT","TILL",
+          "YES","NOT","LONG","SHORT","TERM","SOON","THEN","UNTIL","ALREADY",
+          "PORTFOLIO","STOCK","SHARE","SHARES","SECTOR","MARKET","RISK",
+          "PRICE","ENTRY","LEVEL","HIGH","LOW","PROFIT","LOSS","RETURNS",
+          "GOOD","BAD","BEST","WORST","MORE","LESS","COMPANY","COMPANIES",
+          "VALUE","WORTH","SAFE","STRONG","WEAK","SIGNAL","SUPPORT","RESISTANCE",
+          "VOLUME","TREND","MOMENTUM","GROWTH","DEBT","DIVIDEND","EARNINGS",
+          "TODAY","YESTERDAY","YEAR","MONTH","WEEK","DAY","DAILY","CURRENT",
+          "ANY","NEW","ALL","FULL","DEEP","PER","TOP","NEAR","DOWN","OPEN","CLOSE",
+          "VS","ABOVE","BELOW","AROUND","SOME","EVERY","BOTH","EACH","SAME",
+        ]);
           const tickers = tickerMatch.filter(t => !commonWords.has(t) && t.length >= 3);
           if (tickers[0]) entities.ticker = tickers[0];
           if (tickers[1]) entities.ticker_b = tickers[1];

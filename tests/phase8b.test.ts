@@ -96,6 +96,7 @@ function makeScoringResult(overrides: Partial<{
       news_count: o.newsPositive + o.newsNegative + o.newsNeutral,
       positive: o.newsPositive, negative: o.newsNegative, neutral: o.newsNeutral,
     },
+    sentiment_headlines: [],
     technical_details: {
       trend_score: o.trendScore,
       momentum_score: o.momentumScore,

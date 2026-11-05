@@ -629,7 +629,20 @@ async function scrapeIPOCentral(): Promise<LiveIPO[]> {
 // ── Merge Logic ──────────────────────────────────────────────────────────
 
 function normalizeName(name: string): string {
-  return name.toLowerCase().replace(/\s*(limited|ltd|ipo|industries|india|international)\s*/g, "").replace(/\s+/g, " ").trim();
+  return name.toLowerCase()
+    .replace(/\s*(limited|ltd\.?|ipo|industries|india|international|pvt\.?|private|public)\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function fuzzyMatch(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a.includes(b) || b.includes(a)) return true;
+  const aWords = a.split(" ").filter(w => w.length > 2);
+  const bWords = b.split(" ").filter(w => w.length > 2);
+  if (aWords.length === 0 || bWords.length === 0) return false;
+  const matched = aWords.filter(w => bWords.some(bw => bw.includes(w) || w.includes(bw)));
+  return matched.length >= Math.min(aWords.length, bWords.length) * 0.6;
 }
 
 /**
@@ -668,10 +681,9 @@ export async function fetchLiveIPOData(): Promise<LiveIPO[]> {
       const pNorm = normalizeName(p.company_name);
       usedNames.add(pNorm);
 
-      // Find matching secondary entry for GMP enrichment
       let match: LiveIPO | null = null;
       for (const [sNorm, s] of secondaryByName) {
-        if (pNorm.includes(sNorm) || sNorm.includes(pNorm) || pNorm === sNorm) {
+        if (fuzzyMatch(pNorm, sNorm)) {
           match = s;
           break;
         }
@@ -691,11 +703,10 @@ export async function fetchLiveIPOData(): Promise<LiveIPO[]> {
       }
     }
 
-    // Add any entries from secondary sources not in primary
     for (const [sNorm, s] of secondaryByName) {
       let found = false;
       for (const n of usedNames) {
-        if (n.includes(sNorm) || sNorm.includes(n)) { found = true; break; }
+        if (fuzzyMatch(n, sNorm)) { found = true; break; }
       }
       if (!found) merged.push(s);
     }

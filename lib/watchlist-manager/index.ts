@@ -15,10 +15,20 @@ function safeJson<T>(val: any, fallback: T): T {
   try { return typeof val === "string" ? JSON.parse(val) : val; } catch { return fallback; }
 }
 
-export async function getWatchlistAnalysis(): Promise<WatchlistManagerResponse> {
-  return cached("watchlist_manager_full", 120_000, async () => {
+function normalizeCall(call: string): "BUY" | "SELL" | "HOLD" {
+  const upper = call.toUpperCase();
+  if (upper === "BUY") return "BUY";
+  if (upper === "SELL") return "SELL";
+  return "HOLD";
+}
+
+export async function getWatchlistAnalysis(userId?: string): Promise<WatchlistManagerResponse> {
+  const cacheKey = userId ? `watchlist_manager_${userId}` : "watchlist_manager_full";
+  return cached(cacheKey, 120_000, async () => {
     await ensureTables();
-    const symbols = await all<{ symbol: string }>("SELECT symbol FROM fin_watchlist WHERE kind = 'stock'");
+    const symbols = userId
+      ? await all<{ symbol: string }>("SELECT symbol FROM fin_watchlist WHERE kind = 'stock' AND user_id = ?", [userId])
+      : await all<{ symbol: string }>("SELECT symbol FROM fin_watchlist WHERE kind = 'stock'");
     if (!symbols.length) return { stocks: [], summary: emptySummary(), folders: await getFolders() };
 
     const provider = getProvider();
@@ -33,7 +43,7 @@ export async function getWatchlistAnalysis(): Promise<WatchlistManagerResponse> 
         ]);
 
         const score = rec?.combined_score ?? 50;
-        const action = rec?.call ?? "Hold";
+        const action = normalizeCall(rec?.call ?? "Hold");
         const category = classifyCategory(score, rec);
         const priority = classifyPriority(score, action);
 
@@ -48,8 +58,8 @@ export async function getWatchlistAnalysis(): Promise<WatchlistManagerResponse> 
           priority,
           opportunities: buildOpportunities(score, action, quote),
           risks: buildRisks(score, action, quote),
-          reasons_to_buy: action === "Buy" ? [`Score ${score}/100`, "Recommendation: Buy"] : [],
-          reasons_to_sell: action === "Sell" ? [`Score ${score}/100`, "Recommendation: Sell"] : [],
+          reasons_to_buy: action === "BUY" ? [`Score ${score}/100`, "Recommendation: Buy"] : [],
+          reasons_to_sell: action === "SELL" ? [`Score ${score}/100`, "Recommendation: Sell"] : [],
           reasons_to_monitor: buildMonitorReasons(score, action),
           confidence_change: 0,
           sector: (rec as any)?.sector ?? "Unknown",
@@ -118,15 +128,15 @@ function classifyCategory(score: number, rec: any): WatchlistCategory {
 }
 
 function classifyPriority(score: number, action: string): WatchlistPriority {
-  if (action === "Buy" && score >= 70) return "high";
-  if (action === "Buy") return "medium";
-  if (action === "Sell") return "low";
+  if (action === "BUY" && score >= 70) return "high";
+  if (action === "BUY") return "medium";
+  if (action === "SELL") return "low";
   return "none";
 }
 
 function buildOpportunities(score: number, action: string, quote: any): string[] {
   const ops: string[] = [];
-  if (action === "Buy" && score >= 70) ops.push("Strong buy signal");
+  if (action === "BUY" && score >= 70) ops.push("Strong buy signal");
   if (quote?.change_pct && quote.change_pct < -3) ops.push("Dip buying opportunity");
   if (score >= 60 && score < 65) ops.push("Approaching buy zone");
   return ops;
@@ -134,7 +144,7 @@ function buildOpportunities(score: number, action: string, quote: any): string[]
 
 function buildRisks(score: number, action: string, quote: any): string[] {
   const risks: string[] = [];
-  if (action === "Sell") risks.push("Sell recommendation active");
+  if (action === "SELL") risks.push("Sell recommendation active");
   if (score <= 30) risks.push("Very weak score");
   if (quote?.change_pct && quote.change_pct < -5) risks.push("Sharp decline today");
   return risks;
@@ -143,14 +153,14 @@ function buildRisks(score: number, action: string, quote: any): string[] {
 function buildMonitorReasons(score: number, action: string): string[] {
   const reasons: string[] = [];
   if (score >= 55 && score < 65) reasons.push("Near buy threshold");
-  if (action === "Hold") reasons.push("Waiting for clear signal");
+  if (action === "HOLD") reasons.push("Waiting for clear signal");
   return reasons;
 }
 
 function buildSummary(stocks: WatchlistStockAnalysis[]): WatchlistSummary {
   const total = stocks.length;
-  const buy_rated = stocks.filter(s => s.recommendation === "Buy").length;
-  const sell_rated = stocks.filter(s => s.recommendation === "Sell").length;
+  const buy_rated = stocks.filter(s => s.recommendation === "BUY").length;
+  const sell_rated = stocks.filter(s => s.recommendation === "SELL").length;
   const hold_rated = total - buy_rated - sell_rated;
   const avg_score = total ? Math.round(stocks.reduce((a, s) => a + s.recommendation_score, 0) / total) : 0;
 

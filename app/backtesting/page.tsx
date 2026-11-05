@@ -193,6 +193,12 @@ function ResultCard({ result }: { result: BacktestResult }) {
 
       {expanded && (
         <div className="border-t border-slate-200 dark:border-navy-700 p-4 space-y-6">
+          {result.total_signals === 0 ? (
+            <div className="py-6 text-center">
+              <p className="text-sm text-slate-400 mb-2">Not enough historical data to run the backtest.</p>
+              <p className="text-xs text-slate-500">The backtesting engine needs at least 320 daily bars (~1.3 years of trading history). This stock may be recently listed or have limited data on Yahoo Finance.</p>
+            </div>
+          ) : <>
           {/* Benchmark returns */}
           <div className="flex flex-wrap gap-4 text-xs">
             <span className="text-slate-500">Avg benchmark return:</span>
@@ -241,6 +247,7 @@ function ResultCard({ result }: { result: BacktestResult }) {
               ))}
             </ul>
           </div>
+          </>}
         </div>
       )}
     </div>

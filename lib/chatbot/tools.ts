@@ -107,6 +107,14 @@ export async function analyzeStock(
         confidence: tp.confidence,
         explanation: tp.explanation,
       } : undefined,
+      news_sentiment: r.sentiment_headlines.length > 0 ? {
+        summary: r.details.sentiment_label,
+        news_count: r.details.news_count,
+        positive: r.details.positive,
+        negative: r.details.negative,
+        neutral: r.details.neutral,
+        headlines: r.sentiment_headlines,
+      } : undefined,
       data_quality: r.data_quality,
       reasoning: r.reasoning,
     };

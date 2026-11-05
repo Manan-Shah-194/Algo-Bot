@@ -10,6 +10,7 @@ export interface CopilotMessage {
 export type CopilotIntent =
   | "portfolio_analysis"
   | "stock_analysis"
+  | "buy_analysis"
   | "stock_comparison"
   | "explain_recommendation"
   | "risk_analysis"

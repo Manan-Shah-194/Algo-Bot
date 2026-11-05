@@ -2,9 +2,10 @@
 
 import { useState, useEffect } from "react";
 
-type Section = "patterns" | "ichimoku" | "elliott" | "volume";
+type Section = "swing" | "patterns" | "ichimoku" | "elliott" | "volume";
 
 const SECTIONS: { key: Section; label: string }[] = [
+  { key: "swing", label: "Swing Analysis" },
   { key: "patterns", label: "Chart Patterns" },
   { key: "ichimoku", label: "Ichimoku Cloud" },
   { key: "elliott", label: "Elliott Waves" },
@@ -12,6 +13,16 @@ const SECTIONS: { key: Section; label: string }[] = [
 ];
 
 const SECTION_GUIDES: Record<Section, { summary: string; bullets: string[] }> = {
+  swing: {
+    summary: "Swing Analysis shows the stock's short-term trend by tracking swing highs and lows — the peaks and valleys of price movement.",
+    bullets: [
+      "Higher Highs + Higher Lows = UPTREND (buyers in control). Lower Highs + Lower Lows = DOWNTREND (sellers winning)",
+      "Support = price level where the stock repeatedly bounces up. Resistance = level where it gets rejected down",
+      "Strong levels (3+ touches) are more reliable than weak ones (1 touch)",
+      "Risk/Reward ratio: how much you can gain vs how much you can lose. ≥2:1 is favourable",
+      "Bias = the short-term direction the stock is most likely to move based on its swing structure",
+    ],
+  },
   patterns: {
     summary: "Chart patterns are recurring price shapes (Double Top, Cup & Handle, etc.) that signal upcoming price moves.",
     bullets: [
@@ -55,7 +66,7 @@ const SECTION_GUIDES: Record<Section, { summary: string; bullets: string[] }> = 
 };
 
 export default function ChartPatterns({ symbol }: { symbol: string }) {
-  const [section, setSection] = useState<Section>("patterns");
+  const [section, setSection] = useState<Section>("swing");
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [guideCollapsed, setGuideCollapsed] = useState(false);
@@ -130,12 +141,151 @@ export default function ChartPatterns({ symbol }: { symbol: string }) {
         <div className="text-center text-slate-500 py-8 text-sm">{data?.error || "No data available"}</div>
       ) : (
         <>
+          {section === "swing" && <SwingSection data={data} />}
           {section === "patterns" && <PatternsSection data={data} />}
           {section === "ichimoku" && <IchimokuSection data={data} />}
           {section === "elliott" && <ElliottSection data={data} />}
           {section === "volume" && <VolumeSection data={data} />}
         </>
       )}
+    </div>
+  );
+}
+
+// ── Swing Analysis Section ──────────────────────────────────────────────────
+
+function SwingSection({ data }: { data: any }) {
+  if (!data || data.error) {
+    return <div className="text-slate-500 text-sm text-center py-6">{data?.error || "No swing data available"}</div>;
+  }
+
+  const trend = data.trend;
+  const outlook = data.short_term_outlook;
+  const levels = data.key_levels || [];
+
+  const biasColor = outlook?.bias === "bullish" ? "green" : outlook?.bias === "bearish" ? "red" : "amber";
+
+  return (
+    <div className="space-y-4">
+      {/* Trend Structure */}
+      <div className={`p-4 rounded-lg border ${
+        trend?.structure === "uptrend" ? "bg-green-500/5 border-green-500/20" :
+        trend?.structure === "downtrend" ? "bg-red-500/5 border-red-500/20" :
+        "bg-amber-500/5 border-amber-500/20"
+      }`}>
+        <div className="flex items-center gap-2 mb-2">
+          <span className={`w-3 h-3 rounded-full ${
+            trend?.structure === "uptrend" ? "bg-green-500" :
+            trend?.structure === "downtrend" ? "bg-red-500" :
+            "bg-amber-500"
+          }`} />
+          <span className="font-medium text-sm capitalize">{trend?.structure || "Unknown"}</span>
+          <span className="text-xs text-slate-500 ml-auto">{trend?.confidence}% confidence</span>
+        </div>
+        <p className="text-xs text-slate-400 leading-relaxed">{trend?.description}</p>
+      </div>
+
+      {/* Short-term Outlook */}
+      {outlook && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className={`bg-${biasColor}-500/5 border border-${biasColor}-500/20 rounded-lg p-3`}>
+            <div className="text-xs text-slate-500">Bias</div>
+            <div className={`text-lg font-bold capitalize text-${biasColor}-400`}>{outlook.bias}</div>
+          </div>
+          <div className="bg-white/5 border border-white/10 rounded-lg p-3">
+            <div className="text-xs text-slate-500">Risk/Reward</div>
+            <div className="text-lg font-bold text-white">{outlook.risk_reward}</div>
+          </div>
+          <div className="bg-green-500/5 border border-green-500/20 rounded-lg p-3">
+            <div className="text-xs text-slate-500">Support</div>
+            <div className="text-sm font-bold text-green-400">
+              {outlook.immediate_support ? `₹${fmt(outlook.immediate_support)}` : "—"}
+            </div>
+          </div>
+          <div className="bg-red-500/5 border border-red-500/20 rounded-lg p-3">
+            <div className="text-xs text-slate-500">Resistance</div>
+            <div className="text-sm font-bold text-red-400">
+              {outlook.immediate_resistance ? `₹${fmt(outlook.immediate_resistance)}` : "—"}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reasoning */}
+      {outlook?.reasoning && (
+        <div className="p-3 rounded-lg bg-blue-500/5 border border-blue-500/20">
+          <div className="text-xs text-slate-500 mb-1">Short-term Outlook</div>
+          <p className="text-xs text-slate-300 leading-relaxed">{outlook.reasoning}</p>
+        </div>
+      )}
+
+      {/* Pattern Note */}
+      {data.pattern_note && (
+        <div className="p-3 rounded-lg bg-amber-500/5 border border-amber-500/20">
+          <div className="text-xs text-slate-500 mb-1">Pattern Alert</div>
+          <p className="text-xs text-amber-300 leading-relaxed">{data.pattern_note}</p>
+        </div>
+      )}
+
+      {/* Key Levels Table */}
+      {levels.length > 0 && (
+        <div>
+          <div className="text-xs text-slate-500 font-medium mb-2">Key Support & Resistance Levels</div>
+          <div className="space-y-1">
+            {levels.map((l: any, i: number) => (
+              <div key={i} className={`flex items-center justify-between p-2 rounded text-xs ${
+                l.type === "support" ? "bg-green-500/5" : "bg-red-500/5"
+              }`}>
+                <div className="flex items-center gap-2">
+                  <span className={`w-2 h-2 rounded-full ${l.type === "support" ? "bg-green-500" : "bg-red-500"}`} />
+                  <span className="capitalize text-slate-300">{l.type}</span>
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded ${
+                    l.strength === "strong" ? "bg-white/10 text-white" :
+                    l.strength === "moderate" ? "bg-white/5 text-slate-400" :
+                    "bg-white/5 text-slate-500"
+                  }`}>{l.strength} ({l.touches} touches)</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-white font-medium">₹{fmt(l.price)}</span>
+                  <span className={`text-slate-500 w-16 text-right ${
+                    l.distance_pct > 0 ? "text-red-400" : "text-green-400"
+                  }`}>{l.distance_pct > 0 ? "+" : ""}{l.distance_pct}%</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Swing Points */}
+      <div className="grid grid-cols-2 gap-3">
+        {data.swing_highs?.length > 0 && (
+          <div>
+            <div className="text-xs text-slate-500 font-medium mb-1.5">Recent Swing Highs</div>
+            <div className="space-y-0.5">
+              {data.swing_highs.slice(0, 5).map((h: any, i: number) => (
+                <div key={i} className="flex justify-between text-xs p-1.5 rounded bg-red-500/5">
+                  <span className="text-red-400">₹{fmt(h.price)}</span>
+                  <span className="text-slate-500">{h.bars_ago}d ago</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {data.swing_lows?.length > 0 && (
+          <div>
+            <div className="text-xs text-slate-500 font-medium mb-1.5">Recent Swing Lows</div>
+            <div className="space-y-0.5">
+              {data.swing_lows.slice(0, 5).map((l: any, i: number) => (
+                <div key={i} className="flex justify-between text-xs p-1.5 rounded bg-green-500/5">
+                  <span className="text-green-400">₹{fmt(l.price)}</span>
+                  <span className="text-slate-500">{l.bars_ago}d ago</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

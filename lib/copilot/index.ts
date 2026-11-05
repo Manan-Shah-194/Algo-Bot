@@ -8,6 +8,7 @@ import { generateSmartAlerts } from "../smart-alerts";
 import { generateSectorRotation } from "../sector-rotation";
 import { generateEarningsReport } from "../earnings";
 import { getProvider } from "../data-providers";
+import { getSwingAnalysis } from "../patterns/swing-analysis";
 import type { CopilotMessage, CopilotConversation, CopilotIntent } from "./types";
 
 export type { CopilotMessage, CopilotConversation, CopilotIntent } from "./types";
@@ -78,6 +79,7 @@ type IntentHandler = (query: string, entities: Record<string, string>) => Promis
 const INTENT_HANDLERS: Record<CopilotIntent, IntentHandler> = {
   portfolio_analysis: handlePortfolio,
   stock_analysis: handleStockAnalysis,
+  buy_analysis: handleBuyAnalysis,
   stock_comparison: handleStockComparison,
   explain_recommendation: handleExplainRec,
   risk_analysis: handleRisk,
@@ -126,21 +128,55 @@ async function handlePortfolio(): Promise<HandlerResult> {
 }
 
 async function handleStockAnalysis(_q: string, entities: Record<string, string>): Promise<HandlerResult> {
-  const ticker = entities.ticker;
+  let ticker = entities.ticker;
   if (!ticker) return { text: "Which stock would you like me to analyse? Please mention a ticker symbol.", suggestions: ["Analyse RELIANCE", "Analyse TCS"] };
 
-  const [rec, quote] = await Promise.all([
-    getRecommendation(ticker).catch(() => null),
+  let [scoring, quote] = await Promise.all([
+    computeScoring(ticker).catch(() => null),
     getProvider().getQuote(ticker).catch(() => null),
   ]);
 
-  if (!rec && !quote) return { text: `I couldn't find data for "${ticker}". Please check the ticker symbol.` };
+  if (!scoring && !quote) {
+    const searchResults = await getProvider().searchSymbols(ticker).catch(() => []);
+    if (searchResults.length > 0) {
+      const match = searchResults[0];
+      ticker = match.symbol;
+      [scoring, quote] = await Promise.all([
+        computeScoring(ticker).catch(() => null),
+        getProvider().getQuote(ticker).catch(() => null),
+      ]);
+    }
+    if (!scoring && !quote) {
+      return { text: `I couldn't find data for "${entities.ticker}". Please use the NSE/BSE ticker symbol (e.g., RELIANCE, TCS, URBANCO).`, suggestions: ["Analyse RELIANCE", "Search for stocks"] };
+    }
+  }
 
   const parts = [`**${ticker} Analysis**`];
   if (quote) parts.push(`Price: ₹${quote.ltp.toLocaleString("en-IN")} (${quote.change_pct >= 0 ? "+" : ""}${quote.change_pct.toFixed(2)}%)`);
-  if (rec) {
-    parts.push(`Recommendation: **${rec.call}** | Score: ${rec.combined_score}/100 | Confidence: ${rec.confidence}%`);
-    parts.push(`Technical: ${rec.technical_score ?? "N/A"} | Reasoning: ${rec.reasoning}`);
+  if (scoring) {
+    const medium = scoring.horizons.medium;
+    parts.push(`Recommendation: **${medium.call}** | Score: ${medium.combined_score}/100 | Confidence: ${medium.confidence}%`);
+    parts.push("");
+    parts.push(`**Factor Scores:**`);
+    parts.push(`- Technical: ${scoring.factors.technical.score}/100 | Fundamental: ${scoring.factors.fundamental.score}/100`);
+    parts.push(`- Valuation: ${scoring.factors.valuation.score}/100 | Sentiment: ${scoring.factors.sentiment.score}/100 | Risk: ${scoring.factors.risk.score}/100`);
+
+    if (scoring.entry_readiness) {
+      parts.push("");
+      parts.push(`**Entry:** ${scoring.entry_readiness.entry_bias} (score: ${scoring.entry_readiness.entry_score}/100) — ${scoring.entry_readiness.explanation}`);
+    }
+
+    if (scoring.sentiment_headlines.length > 0) {
+      parts.push("");
+      parts.push(`**News Sentiment:** ${scoring.details.sentiment_label} (${scoring.details.news_count} articles — ${scoring.details.positive} positive, ${scoring.details.negative} negative, ${scoring.details.neutral} neutral)`);
+      for (const h of scoring.sentiment_headlines.slice(0, 5)) {
+        const icon = h.sentiment === "positive" ? "+" : h.sentiment === "negative" ? "-" : "~";
+        parts.push(`  [${icon}] ${h.title}`);
+      }
+    }
+
+    parts.push("");
+    parts.push(scoring.reasoning);
   }
   if (quote?.week52_high && quote?.week52_low) {
     parts.push(`52W Range: ₹${quote.week52_low.toLocaleString("en-IN")} — ₹${quote.week52_high.toLocaleString("en-IN")}`);
@@ -148,8 +184,148 @@ async function handleStockAnalysis(_q: string, entities: Record<string, string>)
 
   return {
     text: parts.join("\n"),
-    data: { ticker, call: rec?.call, score: rec?.combined_score },
+    data: { ticker, call: scoring?.horizons.medium.call, score: scoring?.horizons.medium.combined_score },
     suggestions: [`Explain ${ticker} recommendation`, `Compare ${ticker} with peers`, `${ticker} earnings`],
+  };
+}
+
+async function handleBuyAnalysis(query: string, entities: Record<string, string>): Promise<HandlerResult> {
+  let ticker = entities.ticker;
+  const priceMatch = query.match(/(?:at|price)\s+([\d.]+)/i) ?? query.match(/([\d.]+)/);
+  const buyPrice = priceMatch ? parseFloat(priceMatch[1]!) : null;
+
+  if (!ticker) return { text: "Which stock did you buy? Please mention the ticker and your buying price.", suggestions: ["Bought RELIANCE at 2800", "Bought TCS at 3500"] };
+
+  let [scoring, quote, swing] = await Promise.all([
+    computeScoring(ticker).catch(() => null),
+    getProvider().getQuote(ticker).catch(() => null),
+    getSwingAnalysis(ticker).catch(() => null),
+  ]);
+
+  if (!scoring && !quote) {
+    const searchResults = await getProvider().searchSymbols(ticker).catch(() => []);
+    if (searchResults.length > 0) {
+      ticker = searchResults[0]!.symbol;
+      [scoring, quote, swing] = await Promise.all([
+        computeScoring(ticker).catch(() => null),
+        getProvider().getQuote(ticker).catch(() => null),
+        getSwingAnalysis(ticker).catch(() => null),
+      ]);
+    }
+    if (!scoring && !quote) {
+      return { text: `I couldn't find data for "${entities.ticker}". Please use the NSE/BSE ticker symbol.`, suggestions: ["Bought RELIANCE at 2800"] };
+    }
+  }
+
+  const ltp = quote?.ltp ?? 0;
+  const parts: string[] = [`**${ticker} — Buy Analysis**`];
+
+  if (buyPrice && ltp > 0) {
+    const pnlPct = ((ltp - buyPrice) / buyPrice) * 100;
+    const pnlLabel = pnlPct >= 0 ? "profit" : "loss";
+    parts.push(`You bought at ₹${buyPrice.toLocaleString("en-IN")} → Current price: ₹${ltp.toLocaleString("en-IN")} (**${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(2)}% ${pnlLabel}**)`);
+  } else if (ltp > 0) {
+    parts.push(`Current price: ₹${ltp.toLocaleString("en-IN")}`);
+  }
+
+  // Entry quality assessment
+  parts.push("");
+  if (buyPrice && swing) {
+    const supports = swing.key_levels.filter((l: any) => l.type === "support");
+    const resistances = swing.key_levels.filter((l: any) => l.type === "resistance");
+    const nearestSupport = supports.length > 0 ? supports[0]!.price : null;
+    const nearestResistance = resistances.length > 0 ? resistances[0]!.price : null;
+
+    let entryVerdict: string;
+    const reasons: string[] = [];
+
+    if (nearestSupport && buyPrice <= nearestSupport * 1.02) {
+      reasons.push("bought near support level — good entry zone");
+    } else if (nearestResistance && buyPrice >= nearestResistance * 0.98) {
+      reasons.push("bought near resistance — risky entry, may face selling pressure");
+    }
+
+    if (swing.trend.structure === "uptrend" && buyPrice <= ltp) {
+      reasons.push("bought in an uptrend — trend is your friend");
+    } else if (swing.trend.structure === "downtrend") {
+      reasons.push("bought in a downtrend — catching a falling knife, higher risk");
+    }
+
+    if (scoring) {
+      if (scoring.horizons.medium.call === "Buy" && scoring.horizons.medium.combined_score >= 60) {
+        reasons.push(`scoring engine rates it Buy (${scoring.horizons.medium.combined_score}/100) — fundamentals support the trade`);
+      } else if (scoring.horizons.medium.call === "Sell") {
+        reasons.push(`scoring engine rates it Sell (${scoring.horizons.medium.combined_score}/100) — fundamentals don't support holding`);
+      }
+    }
+
+    const positiveReasons = reasons.filter(r => r.includes("good") || r.includes("uptrend") || r.includes("Buy") || r.includes("friend"));
+    const negativeReasons = reasons.filter(r => r.includes("risk") || r.includes("resistance") || r.includes("Sell") || r.includes("falling"));
+
+    if (positiveReasons.length > negativeReasons.length) {
+      entryVerdict = "GOOD ENTRY";
+    } else if (negativeReasons.length > positiveReasons.length) {
+      entryVerdict = "RISKY ENTRY";
+    } else {
+      entryVerdict = "NEUTRAL ENTRY";
+    }
+
+    parts.push(`**Entry Quality: ${entryVerdict}**`);
+    for (const r of reasons) parts.push(`- ${r}`);
+  }
+
+  // Price targets / projection
+  parts.push("");
+  parts.push("**Where can it go?**");
+
+  if (swing) {
+    const resistances = swing.key_levels.filter((l: any) => l.type === "resistance").sort((a: any, b: any) => a.price - b.price);
+    const supports = swing.key_levels.filter((l: any) => l.type === "support").sort((a: any, b: any) => b.price - a.price);
+
+    if (resistances.length > 0) {
+      parts.push(`- **Upside targets:** ${resistances.slice(0, 3).map((r: any) => `₹${r.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })} (${r.strength})`).join(" → ")}`);
+    }
+    if (supports.length > 0) {
+      parts.push(`- **Downside risk:** ${supports.slice(0, 2).map((s: any) => `₹${s.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })} (${s.strength})`).join(" → ")}`);
+    }
+
+    if (buyPrice && supports.length > 0 && resistances.length > 0) {
+      const stopLoss = supports[0]!.price;
+      const target = resistances[0]!.price;
+      const riskPct = ((buyPrice - stopLoss) / buyPrice * 100).toFixed(1);
+      const rewardPct = ((target - buyPrice) / buyPrice * 100).toFixed(1);
+      parts.push(`- **Stop loss suggestion:** ₹${stopLoss.toLocaleString("en-IN", { maximumFractionDigits: 2 })} (${riskPct}% risk)`);
+      parts.push(`- **First target:** ₹${target.toLocaleString("en-IN", { maximumFractionDigits: 2 })} (${rewardPct}% reward)`);
+    }
+  }
+
+  // Holding advice
+  parts.push("");
+  if (scoring) {
+    const short = scoring.horizons.short;
+    const medium = scoring.horizons.medium;
+    if (short.call === "Sell" || medium.call === "Sell") {
+      parts.push(`**Holding Advice:** Consider exiting — ${short.call === "Sell" ? "short-term" : "medium-term"} outlook is Sell (score: ${short.call === "Sell" ? short.combined_score : medium.combined_score}/100)`);
+    } else if (short.call === "Buy" && medium.call === "Buy") {
+      parts.push(`**Holding Advice:** Hold with confidence — both short and medium term outlook is Buy`);
+    } else {
+      parts.push(`**Holding Advice:** Hold for now — short-term: ${short.call} (${short.combined_score}), medium-term: ${medium.call} (${medium.combined_score})`);
+    }
+  }
+
+  if (scoring?.sentiment_headlines.length) {
+    parts.push("");
+    parts.push(`**Recent News:** ${scoring.details.sentiment_label}`);
+    for (const h of scoring.sentiment_headlines.slice(0, 3)) {
+      const icon = h.sentiment === "positive" ? "+" : h.sentiment === "negative" ? "-" : "~";
+      parts.push(`  [${icon}] ${h.title}`);
+    }
+  }
+
+  return {
+    text: parts.join("\n"),
+    data: { ticker, buy_price: buyPrice, current_price: ltp, call: scoring?.horizons.medium.call },
+    suggestions: [`${ticker} full analysis`, `${ticker} exit plan`, `Compare ${ticker} with peers`],
   };
 }
 
@@ -204,10 +380,22 @@ async function handleExplainRec(_q: string, entities: Record<string, string>): P
     "",
     `**Key Strengths:** ${factors.technical.strengths.slice(0, 2).concat(factors.fundamental.strengths.slice(0, 2)).join("; ") || "None identified"}`,
     `**Key Concerns:** ${factors.technical.weaknesses.slice(0, 2).concat(factors.fundamental.weaknesses.slice(0, 2)).join("; ") || "None identified"}`,
+  ];
+
+  if (scoring.sentiment_headlines.length > 0) {
+    parts.push("");
+    parts.push(`**News Sentiment:** ${scoring.details.sentiment_label} (${scoring.details.news_count} articles)`);
+    for (const h of scoring.sentiment_headlines.slice(0, 5)) {
+      const icon = h.sentiment === "positive" ? "+" : h.sentiment === "negative" ? "-" : "~";
+      parts.push(`  [${icon}] ${h.title}`);
+    }
+  }
+
+  parts.push(
     "",
     `Confidence: ${medium.confidence}% | Data Quality: ${scoring.data_quality}%`,
     scoring.reasoning,
-  ];
+  );
 
   return {
     text: parts.join("\n"),

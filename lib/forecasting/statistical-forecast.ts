@@ -82,19 +82,35 @@ function round2(n: number): number {
 
 export function volatilityCalibrated(closes: number[]): Omit<VolatilityCone, "ticker" | "date"> {
   const recent = closes.slice(-60);
-  const m = mean(recent);
-  const vol = stdDev(recent);
+  const currentPrice = recent[recent.length - 1];
 
-  // Scale volatility for 30-day forecast horizon: σ√t
-  const scaledVol = vol * Math.sqrt(30 / recent.length);
+  // Compute daily returns for proper volatility estimation
+  const dailyReturns: number[] = [];
+  for (let i = 1; i < recent.length; i++) {
+    if (recent[i - 1] > 0) {
+      dailyReturns.push(recent[i] / recent[i - 1] - 1);
+    }
+  }
+
+  const dailyVol = stdDev(dailyReturns);
+  // Scale daily volatility to 30-day horizon: σ_30 = σ_daily * √30
+  const vol30 = dailyVol * Math.sqrt(30);
+  // Volatility in price terms (rupees)
+  const volPrice = round2(currentPrice * dailyVol);
+
+  // Forecast ranges centered on current price
+  const high68 = currentPrice * (1 + vol30);
+  const low68 = currentPrice * (1 - vol30);
+  const high95 = currentPrice * (1 + 2 * vol30);
+  const low95 = currentPrice * (1 - 2 * vol30);
 
   return {
-    mean: round2(m),
-    volatility: round2(vol),
-    forecast_high_68: round2(m + scaledVol),
-    forecast_low_68: round2(m - scaledVol),
-    forecast_high_95: round2(m + 2 * scaledVol),
-    forecast_low_95: round2(m - 2 * scaledVol),
+    mean: round2(currentPrice),
+    volatility: volPrice,
+    forecast_high_68: round2(high68),
+    forecast_low_68: round2(low68),
+    forecast_high_95: round2(high95),
+    forecast_low_95: round2(low95),
     days_ahead: 30,
   };
 }

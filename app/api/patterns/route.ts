@@ -4,6 +4,7 @@ import { getIchimokuStatus } from "@/lib/indicators/ichimoku";
 import { getCurrentWaveStatus } from "@/lib/patterns/elliott-waves";
 import { getVolumeProfileForTicker } from "@/lib/patterns/volume-profile";
 import { getPatternAccuracyStats, riskRewardAnalysis } from "@/lib/patterns/pattern-backtest";
+import { getSwingAnalysis } from "@/lib/patterns/swing-analysis";
 import { requireApproved } from "@/lib/api-auth";
 
 export async function GET(req: NextRequest) {
@@ -28,6 +29,9 @@ export async function GET(req: NextRequest) {
 
       case "volume":
         return NextResponse.json(await getVolumeProfileForTicker(ticker));
+
+      case "swing":
+        return NextResponse.json(await getSwingAnalysis(ticker));
 
       case "stats":
         return NextResponse.json(await patternStats());

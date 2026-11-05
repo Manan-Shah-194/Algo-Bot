@@ -63,6 +63,7 @@ export interface ScoringResult {
     negative: number;
     neutral: number;
   };
+  sentiment_headlines: { title: string; sentiment: string; score: number }[];
   technical_details: TechnicalDetails;
   market_context: MarketContext;
   relative_strength: RelativeStrengthOutput;
@@ -1228,7 +1229,7 @@ export async function computeScoring(ticker: string): Promise<ScoringResult> {
   const newsTotal = agg.positive + agg.negative + agg.neutral;
 
   const medium = horizons.medium;
-  const reasoning = buildReasoning(factors, medium, newsTotal, agg, primaryDataQuality, regime, rsResult, techResult.details);
+  const reasoning = buildReasoning(factors, medium, newsTotal, agg, primaryDataQuality, regime, rsResult, techResult.details, sentimentResult.headlines.slice(0, 5), indicators, horizons);
 
   const base: ScoringResult = {
     ticker: ticker.toUpperCase(),
@@ -1247,6 +1248,11 @@ export async function computeScoring(ticker: string): Promise<ScoringResult> {
       negative: agg.negative,
       neutral: agg.neutral,
     },
+    sentiment_headlines: sentimentResult.headlines.slice(0, 10).map(h => ({
+      title: h.title,
+      sentiment: h.sentiment,
+      score: h.score,
+    })),
     technical_details: techResult.details,
     market_context: {
       regime: regime.regime,
@@ -1364,48 +1370,116 @@ function buildReasoning(
   dataQuality: number,
   regime: MarketRegime | null,
   rs: RelativeStrengthResult | null,
-  td: TechnicalDetails
+  td: TechnicalDetails,
+  headlines: { title: string; sentiment: string; score: number }[],
+  indicators: AllIndicators | null,
+  horizons: Record<Horizon, HorizonResult>
 ): string {
   const parts: string[] = [];
 
-  parts.push(
-    `Technical ${factors.technical.score}/100, ` +
-    `Fundamental ${factors.fundamental.score}/100, ` +
-    `Valuation ${factors.valuation.score}/100, ` +
-    `Sentiment ${factors.sentiment.score}/100, ` +
-    `Risk ${factors.risk.score}/100.`
-  );
+  // Lead with a clear verdict connecting the call to the main driver
+  const topFactor = (["technical", "fundamental", "valuation", "sentiment", "risk"] as const)
+    .reduce((best, k) => factors[k].score > factors[best].score ? k : best, "technical" as const);
+  const weakFactor = (["technical", "fundamental", "valuation", "sentiment", "risk"] as const)
+    .reduce((worst, k) => factors[k].available && factors[k].score < factors[worst].score ? k : worst, "technical" as const);
 
-  const allStrengths = Object.values(factors).flatMap(f => f.strengths).slice(0, 3);
-  const allWeaknesses = Object.values(factors).flatMap(f => f.weaknesses).slice(0, 3);
+  const callWord = medium.call === "Buy" ? "bullish" : medium.call === "Sell" ? "bearish" : "neutral";
+  parts.push(`Overall ${callWord} at ${medium.combined_score}/100 — strongest on ${topFactor} (${factors[topFactor].score}) and weakest on ${weakFactor} (${factors[weakFactor].score}).`);
 
-  if (allStrengths.length) parts.push(`Strengths: ${allStrengths.join("; ")}.`);
-  if (allWeaknesses.length) parts.push(`Concerns: ${allWeaknesses.join("; ")}.`);
+  // Connect technical trend to price action
+  if (indicators) {
+    const trendParts: string[] = [];
+    if (td.trend_score >= 65) {
+      trendParts.push("price trend is bullish");
+      if (indicators.goldenCross) trendParts.push("with a golden cross active");
+      else if (indicators.sma50 && indicators.sma200 && indicators.sma50 > indicators.sma200)
+        trendParts.push("with 50 DMA above 200 DMA");
+    } else if (td.trend_score <= 35) {
+      trendParts.push("price trend is bearish");
+      if (indicators.deathCross) trendParts.push("with a death cross active");
+      else if (indicators.sma50 && indicators.sma200 && indicators.sma50 < indicators.sma200)
+        trendParts.push("with 50 DMA below 200 DMA");
+    }
 
-  // Regime context
+    if (td.momentum_score >= 65 && trendParts.length) {
+      trendParts.push("and momentum confirms the move");
+      if (indicators.rsi14) trendParts.push(`(RSI ${indicators.rsi14.toFixed(0)})`);
+    } else if (td.momentum_score <= 35 && trendParts.length) {
+      trendParts.push("but momentum is fading");
+      if (indicators.rsi14) trendParts.push(`(RSI ${indicators.rsi14.toFixed(0)})`);
+    }
+
+    if (trendParts.length) parts.push(trendParts.join(" ") + ".");
+  }
+
+  // Connect news sentiment to the overall picture
+  if (newsTotal > 0) {
+    const posRatio = newsTotal > 0 ? agg.positive / newsTotal : 0;
+    const negRatio = newsTotal > 0 ? agg.negative / newsTotal : 0;
+
+    let sentimentNarrative = "";
+    if (agg.label === "positive" || posRatio > 0.5) {
+      sentimentNarrative = `News flow supports the ${callWord} case — ${agg.positive} of ${newsTotal} headlines are positive`;
+      if (headlines.length > 0) {
+        const topPositive = headlines.find(h => h.sentiment === "positive");
+        if (topPositive) sentimentNarrative += ` (\"${topPositive.title.slice(0, 60)}\")`;
+      }
+    } else if (agg.label === "negative" || negRatio > 0.5) {
+      sentimentNarrative = `News flow is a headwind — ${agg.negative} of ${newsTotal} headlines are negative`;
+      if (headlines.length > 0) {
+        const topNeg = headlines.find(h => h.sentiment === "negative");
+        if (topNeg) sentimentNarrative += ` (\"${topNeg.title.slice(0, 60)}\")`;
+      }
+      if (medium.call === "Buy") sentimentNarrative += ", which contrasts with the technical strength";
+    } else {
+      sentimentNarrative = `News sentiment is mixed (${agg.positive} positive, ${agg.negative} negative of ${newsTotal})`;
+    }
+    parts.push(sentimentNarrative + ".");
+  }
+
+  // Connect regime to the stock's position
   if (regime && regime.confidence > 30) {
     const regimeLabel = regime.regime.replace(/_/g, " ").toLowerCase();
-    parts.push(`Market regime: ${regimeLabel} (${regime.confidence}% confidence).`);
+    if (regime.regime === "STRONG_BULL" || regime.regime === "BULL") {
+      if (medium.call === "Buy") parts.push(`The broader market is in a ${regimeLabel} phase, which adds tailwind to this buy signal.`);
+      else parts.push(`Despite a ${regimeLabel} market, this stock's own signals remain ${callWord}.`);
+    } else if (regime.regime === "STRONG_BEAR" || regime.regime === "BEAR") {
+      if (medium.call === "Sell") parts.push(`The broader market is in a ${regimeLabel} phase, reinforcing the sell signal.`);
+      else parts.push(`The broader market is in a ${regimeLabel} phase — this stock is holding up relatively despite the weak market.`);
+    }
   }
 
-  // Relative strength
+  // Relative strength connection
   if (rs && rs.classification !== "NEUTRAL") {
     const label = rs.classification.replace(/_/g, " ").toLowerCase();
-    const rsDetails: string[] = [];
-    if (rs.relative3m != null) rsDetails.push(`3M relative: ${rs.relative3m > 0 ? "+" : ""}${rs.relative3m.toFixed(1)}%`);
-    if (rs.relative6m != null) rsDetails.push(`6M relative: ${rs.relative6m > 0 ? "+" : ""}${rs.relative6m.toFixed(1)}%`);
-    parts.push(`Relative strength: ${label}${rsDetails.length ? ` (${rsDetails.join(", ")})` : ""}.`);
+    if (rs.classification === "MARKET_LEADER" || rs.classification === "IMPROVING") {
+      parts.push(`Relative strength is ${label} vs Nifty${rs.relative3m != null ? ` (${rs.relative3m > 0 ? "+" : ""}${rs.relative3m.toFixed(1)}% vs index over 3M)` : ""} — stock is beating the market.`);
+    } else if (rs.classification === "LAGGARD" || rs.classification === "WEAKENING") {
+      parts.push(`Relative strength is ${label} vs Nifty${rs.relative3m != null ? ` (${rs.relative3m > 0 ? "+" : ""}${rs.relative3m.toFixed(1)}% vs index over 3M)` : ""} — stock is lagging the market.`);
+    }
   }
 
-  parts.push(
-    `News sentiment is ${agg.label} across ${newsTotal} headline${newsTotal !== 1 ? "s" : ""}.`
-  );
+  // Horizon divergence
+  const short = horizons.short;
+  const long = horizons.long;
+  if (short.call !== medium.call || medium.call !== long.call) {
+    const horizon_summary = `Horizons diverge: short-term ${short.call} (${short.combined_score}), medium ${medium.call} (${medium.combined_score}), long ${long.call} (${long.combined_score})`;
+    if (short.call === "Sell" && medium.call === "Buy") {
+      parts.push(`${horizon_summary} — short-term weakness but medium-term fundamentals are solid.`);
+    } else if (short.call === "Buy" && medium.call === "Sell") {
+      parts.push(`${horizon_summary} — short-term bounce possible but the larger trend is against it.`);
+    } else {
+      parts.push(`${horizon_summary}.`);
+    }
+  }
 
-  parts.push(
-    `Combined ${medium.combined_score}/100 → ${medium.call} at ${medium.confidence}% confidence` +
-    (dataQuality < 80 ? ` (data quality ${dataQuality}%)` : "") +
-    `.`
-  );
+  // Key strengths/concerns as supporting evidence
+  const allStrengths = Object.values(factors).flatMap(f => f.strengths).slice(0, 3);
+  const allWeaknesses = Object.values(factors).flatMap(f => f.weaknesses).slice(0, 3);
+  if (allStrengths.length) parts.push(`Key strengths: ${allStrengths.join("; ")}.`);
+  if (allWeaknesses.length) parts.push(`Key concerns: ${allWeaknesses.join("; ")}.`);
+
+  if (dataQuality < 80) parts.push(`Note: data quality is ${dataQuality}% — some data sources unavailable, treat with extra caution.`);
 
   return parts.join(" ");
 }

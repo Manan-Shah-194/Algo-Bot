@@ -229,9 +229,62 @@
   overflow: hidden;
 }
 
+/* ─── Responsive font scaling for larger screens ──────────────────────── */
+/* Laptop / Desktop (≥1280px) */
+@media (min-width: 1280px) {
+  html { font-size: 17px; }
+  .text-xs  { font-size: 0.875rem !important; }
+  .text-sm  { font-size: 0.9375rem !important; }
+  .text-base { font-size: 1.0625rem !important; }
+  .text-lg { font-size: 1.1875rem !important; }
+  .text-xl { font-size: 1.375rem !important; }
+  .text-2xl { font-size: 1.625rem !important; }
+  .text-3xl { font-size: 2rem !important; }
+  .text-\[10px\] { font-size: 0.8125rem !important; }
+  .text-\[11px\] { font-size: 0.875rem !important; }
+}
+
+/* Large desktop / TV (≥1920px) */
+@media (min-width: 1920px) {
+  html { font-size: 19px; }
+  .text-xs  { font-size: 0.9375rem !important; }
+  .text-sm  { font-size: 1rem !important; }
+  .text-base { font-size: 1.125rem !important; }
+  .text-lg { font-size: 1.3125rem !important; }
+  .text-xl { font-size: 1.5rem !important; }
+  .text-2xl { font-size: 1.875rem !important; }
+  .text-3xl { font-size: 2.25rem !important; }
+  .text-\[10px\] { font-size: 0.875rem !important; }
+  .text-\[11px\] { font-size: 0.9375rem !important; }
+}
+
+/* Ultra-wide / 4K TV (≥2560px) */
+@media (min-width: 2560px) {
+  html { font-size: 22px; }
+  .text-xs  { font-size: 1rem !important; }
+  .text-sm  { font-size: 1.125rem !important; }
+  .text-base { font-size: 1.25rem !important; }
+  .text-lg { font-size: 1.5rem !important; }
+  .text-xl { font-size: 1.75rem !important; }
+  .text-2xl { font-size: 2.125rem !important; }
+  .text-3xl { font-size: 2.5rem !important; }
+  .text-\[10px\] { font-size: 1rem !important; }
+  .text-\[11px\] { font-size: 1.0625rem !important; }
+}
+
 /* ─── Global spacing bumps for common patterns ──────────────────────── */
 .dark .tracking-wide { letter-spacing: 0.06em; }
 .dark .tracking-widest { letter-spacing: 0.1em; }
+
+/* ─── Larger spacing on big screens ────────────────────────────────── */
+@media (min-width: 1280px) {
+  .max-w-6xl { max-width: 80rem; }
+  .max-w-5xl { max-width: 72rem; }
+}
+@media (min-width: 1920px) {
+  .max-w-6xl { max-width: 90rem; }
+  .max-w-5xl { max-width: 80rem; }
+}
 
 /* ─── Smoother transitions everywhere ───────────────────────────────── */
 .dark a, .dark button {

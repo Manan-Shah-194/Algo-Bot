@@ -1,11 +1,17 @@
 import { runAgent, ALL_AGENTS } from "./agents";
+import { computeScoring, type ScoringResult } from "../scoring";
 import type { AgentOutput, AgentConflict, OrchestratorResult, MultiAgentConfig, AgentType } from "./types";
 
 export async function orchestrate(config: MultiAgentConfig): Promise<OrchestratorResult> {
   const agents = config.agents ?? ALL_AGENTS;
   const ticker = config.ticker;
 
-  const outputs = await Promise.all(agents.map(a => runAgent(a, ticker)));
+  let scoring: ScoringResult | null = null;
+  try {
+    scoring = await computeScoring(ticker);
+  } catch {}
+
+  const outputs = await Promise.all(agents.map(a => runAgent(a, ticker, scoring)));
 
   const conflicts = detectConflicts(outputs);
   const consensus = buildConsensus(outputs);
@@ -115,7 +121,8 @@ function mergeRisks(outputs: AgentOutput[]): string[] {
 function buildReasoning(outputs: AgentOutput[], conflicts: AgentConflict[], consensus: { signal: string; confidence: number; score: number }, action: string): string {
   const parts: string[] = [];
 
-  parts.push(`Multi-agent analysis with ${outputs.length} agents.`);
+  const llmAgents = outputs.filter(o => o.method === "llm").length;
+  parts.push(`${llmAgents > 0 ? "LLM specialist" : "Deterministic specialist"} analysis with ${outputs.length} agents (${llmAgents} model-backed).`);
   parts.push(`Consensus: ${consensus.signal} with ${consensus.confidence}% confidence (score: ${consensus.score}/100).`);
 
   if (conflicts.length > 0) {

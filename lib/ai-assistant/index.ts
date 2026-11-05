@@ -38,17 +38,56 @@ export interface IntentResult {
 
 const DEEP_ANALYSIS_RE =
   /(?:full|complete|deep|comprehensive|multi.?agent)\s+analysis|run\s+all\s+agents?|consensus/i;
+const BUY_ANALYSIS_RE =
+  /bought\s+\w+\s+at\s+[\d.]+|purchased\s+\w+\s+at\s+[\d.]+|entry\s+(?:price|at)\s+[\d.]+/i;
 const PORTFOLIO_RE =
-  /portfolio|holdings|positions|my\s+stocks|allocation|diversif|rebalanc/i;
+  /portfolio|holdings?|positions?|my\s+stocks?|allocation|diversif|rebalanc/i;
 const STRATEGY_RE =
-  /strategy|plan|approach|when\s+to\s+(?:buy|sell|exit)|trade\s+plan|investment\s+plan/i;
-const TICKER_RE = /\b([A-Z]{2,15})\b/;
+  /strategy|plan|approach|when\s+to\s+(?:buy|sell|exit|hold)|when\s+(?:should|to)\s+.*(?:sell|exit|hold)|till\s+when|how\s+long\s+(?:to|should)\s+hold|should\s+i\s+(?:hold|sell|exit|book)|trade\s+plan|investment\s+plan|keep\s+holding|exit\s+or\s+hold|hold\s+or\s+(?:sell|exit)/i;
 const COMMON_WORDS = new Set([
-  "THE","AND","FOR","WHY","HOW","WHAT","TELL","ABOUT","WITH","MY","IS","ARE",
-  "DO","DOES","CAN","SHOULD","WHICH","TODAY","BUY","SELL","HOLD","VS","COMPARE",
-  "ANALYSE","ANALYZE","EXPLAIN","PORTFOLIO","STOCK","SHARE","SECTOR","MARKET",
-  "RISK","ANY","NEW","ME","RUN","ALL","FULL","DEEP","SHOW","GET","SET","NOT",
+  // articles, conjunctions, prepositions
+  "THE","AND","FOR","BUT","NOR","YET","FROM","INTO","WITH","ABOUT","AFTER",
+  "BEFORE","BETWEEN","DURING","UNDER","OVER","THROUGH","BELOW","ABOVE",
+  // pronouns, determiners
+  "MY","ME","HIS","HER","OUR","YOUR","ITS","THEIR","THIS","THAT","THESE","THOSE",
+  "WHO","WHOM","WHICH","WHAT","WHERE","WHEN","WHY","HOW","MUCH","MANY",
+  // verbs (common forms)
+  "IS","ARE","WAS","WERE","WILL","WOULD","COULD","SHALL","HAS","HAD","HAVE",
+  "DO","DOES","DID","CAN","MAY","MIGHT","MUST","NEED","SHOULD","OUGHT",
+  "AM","BEEN","BEING","GET","GOT","GETS","GETTING","MAKE","MADE","MAKES",
+  "GIVE","GAVE","TAKE","TOOK","KEEP","KEPT","COME","CAME","GOING","WENT",
+  "THINK","KNOW","WANT","LIKE","TELL","SAID","SAY","LOOK","FIND","FOUND",
+  "PUT","SET","RUN","SHOW","TRY","CALL","TURN","MOVE","START","STOP",
+  // stock query verbs (NOT ticker symbols)
+  "BUY","SELL","HOLD","BOUGHT","SOLD","HOLDING","SELLING","BUYING","HELD",
+  "INVEST","INVESTED","INVESTING","TRADE","TRADED","TRADING","BOOK","BOOKED",
+  "EXIT","EXITED","ENTER","ENTERED","TARGET","TARGETS","ADDED","ADD",
+  // common query words
+  "ANALYSE","ANALYZE","ANALYSIS","EXPLAIN","COMPARE","REVIEW","CHECK",
+  "PLEASE","JUST","ALSO","ONLY","STILL","VERY","REALLY","ACTUALLY",
+  "NOW","RIGHT","TILL","UNTIL","THEN","SOON","LONG","SHORT","TERM",
+  "YES","NOT","NEVER","ALWAYS","ALREADY","AGAIN","EVER","HERE","THERE",
+  // stock/market terms (NOT tickers)
+  "PORTFOLIO","STOCK","SHARE","SHARES","SECTOR","MARKET","MARKETS",
+  "RISK","RISKY","SAFE","VALUE","WORTH","PRICE","PRICED","ENTRY","LEVEL",
+  "HIGH","LOW","PROFIT","LOSS","RETURNS","RETURN","GOOD","BAD","BEST","WORST",
+  "MORE","LESS","BETTER","WORSE","COMPANY","COMPANIES","STOCKS","WATCHLIST",
+  "STRONG","WEAK","BULLISH","BEARISH","NEUTRAL","SIGNAL","SIGNALS",
+  "SUPPORT","RESISTANCE","BREAKOUT","BREAKDOWN","RALLY","CRASH","DIP",
+  "CORRECTION","MOMENTUM","TREND","VOLUME","VOLATILE","VOLATILITY",
+  "DIVIDEND","EARNINGS","GROWTH","DEBT","REVENUE","INCOME",
+  "YEAR","MONTH","WEEK","DAY","DAYS","MONTHS","YEARS","WEEKS","DAILY",
+  "TODAY","YESTERDAY","TOMORROW","RECENT","CURRENT","LAST","NEXT","FIRST",
+  // common words that look like tickers
+  "ANY","NEW","ALL","FULL","DEEP","PER","AGO","OLD","OWN","FEW","TOP","BOTTOM",
+  "NEAR","FAR","DOWN","ALSO","EACH","EVEN","SAME","SUCH","WELL","WAY","AROUND",
+  "SINCE","SOME","STILL","MOST","EVERY","BOTH","OPEN","CLOSE","BELOW","ABOVE",
 ]);
+
+function extractBuyPrice(query: string): Record<string, string> {
+  const m = query.match(/(?:at|price)\s+([\d.]+)/i) ?? query.match(/([\d.]+)/);
+  return m?.[1] ? { buy_price: m[1] } : {};
+}
 
 export async function detectIntent(query: string): Promise<IntentResult> {
   const upper = query.toUpperCase();
@@ -59,6 +98,11 @@ export async function detectIntent(query: string): Promise<IntentResult> {
   // Deep analysis takes priority
   if (DEEP_ANALYSIS_RE.test(query) && ticker) {
     return { intent: "deep_analysis", confidence: 90, ticker };
+  }
+
+  // "Bought X at Y" → buy quality analysis (before portfolio check)
+  if (BUY_ANALYSIS_RE.test(query) && ticker) {
+    return { intent: "stock_research", confidence: 90, ticker, copilot_intent: "buy_analysis", entities: { ticker, ...extractBuyPrice(query) } };
   }
 
   // Portfolio keywords

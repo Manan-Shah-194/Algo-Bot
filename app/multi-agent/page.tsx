@@ -5,7 +5,7 @@ import TickerAutocomplete from "@/components/TickerAutocomplete";
 
 interface AgentOutput {
   agent: string; ticker: string; confidence: number; signal: string;
-  score: number; findings: string[]; risks: string[];
+  score: number; findings: string[]; risks: string[]; method: "llm" | "deterministic"; model?: string;
 }
 
 interface AgentConflict { agents: [string, string]; disagreement: string; resolution: string; }
@@ -48,7 +48,7 @@ export default function MultiAgentPage() {
     <main className="max-w-6xl mx-auto px-4 py-8">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-navy-950 dark:text-white">Multi-Agent AI Analysis</h1>
-        <p className="text-sm text-slate-400">10 specialized AI agents analyze independently, then an orchestrator resolves conflicts and builds consensus.</p>
+        <p className="text-sm text-slate-400">Independent specialist roles review the stock, then an orchestrator resolves conflicts and builds consensus. Model-backed agents are marked below; deterministic fallbacks remain available.</p>
       </div>
 
       <div className="flex gap-2 mb-6">
@@ -98,7 +98,7 @@ export default function MultiAgentPage() {
                   <div className={`text-xs font-bold capitalize ${AGENT_COLORS[agent.agent] ?? "text-slate-300"}`}>{agent.agent}</div>
                   <div className="text-lg font-bold text-navy-950 dark:text-white mt-1">{agent.score}</div>
                   <div className={`text-[10px] capitalize ${agent.signal === "bullish" ? "text-green-400" : agent.signal === "bearish" ? "text-red-400" : "text-slate-400"}`}>{agent.signal}</div>
-                  <div className="text-[10px] text-slate-500 mt-1">{agent.confidence}% conf</div>
+                  <div className="text-[10px] text-slate-500 mt-1">{agent.confidence}% conf · <span className={agent.method === "llm" ? "text-emerald-400" : "text-slate-500"}>{agent.method === "llm" ? "LLM" : "fallback"}</span></div>
                 </button>
               ))}
             </div>

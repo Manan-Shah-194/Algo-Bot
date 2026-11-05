@@ -20,6 +20,7 @@ function makeScoringResult(overrides: Record<string, unknown> = {}): ScoringResu
     data_quality: 80,
     reasoning: "",
     details: { p_up: 0.5, p_nu: 0.3, p_dn: 0.2, scenario_score: 60, sentiment_label: "neutral", news_count: 5, positive: 2, negative: 1, neutral: 2 },
+    sentiment_headlines: [],
     technical_details: {
       trend_score: 65,
       momentum_score: 55,

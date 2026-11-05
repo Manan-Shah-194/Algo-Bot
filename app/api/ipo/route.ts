@@ -15,8 +15,8 @@ export async function GET(req: Request) {
   const refresh = searchParams.get("refresh");
 
   if (action === "refresh") {
-    clearCache("ipo_");
     clearCache("live_ipo");
+    clearCache("ipo_detail");
     const liveIPOs = await fetchLiveIPOs();
     return NextResponse.json({ ok: true, refreshed: liveIPOs.length });
   }

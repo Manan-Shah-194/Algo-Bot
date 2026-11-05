@@ -148,19 +148,20 @@ export default function StatisticalForecast({ symbol }: { symbol: string }) {
         <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">Volatility-Calibrated Price Ranges</h4>
 
         <GuideBanner
-          summary="Sigma (σ) ranges show where the price is statistically likely to land based on past volatility."
+          summary="30-day forward forecast — ranges are centered on the current price and scaled using daily return volatility."
           bullets={[
-            "1σ (68% range) = the stock has a 68% chance of staying within this range — roughly 2 out of 3 times",
-            "2σ (95% range) = wider range with 95% probability — almost certainly stays here unless something extreme happens",
-            "Mean Price = statistical center — if nothing unusual happens, price gravitates here",
-            "Higher volatility (σ) = larger range = more risky and uncertain stock",
-            "If price is near the edge of the 2σ range, the stock is at an extreme — may snap back toward the mean",
+            "Mean Price = today's closing price (the starting point of the forecast, NOT a historical average)",
+            "Volatility (σ) = how much the stock moves per day on average (computed from daily % returns over 60 days)",
+            "Ranges use σ × √30 scaling — daily volatility projected over 30 trading days",
+            "1σ (68% range) = there's a 68% chance the price stays within this band over the next 30 days",
+            "2σ (95% range) = 95% probability band — price almost certainly stays here unless something extreme happens",
+            "Wider ranges = more volatile/risky stock — tighter ranges = more predictable price movement",
           ]}
         />
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div className="border border-slate-200 dark:border-navy-700 rounded-xl p-3 text-center">
-            <div className="text-[10px] text-slate-400 mb-0.5">Mean Price</div>
+            <div className="text-[10px] text-slate-400 mb-0.5">Current Price</div>
             <div className="text-base font-bold text-navy-950 dark:text-white">{formatINR(cones.mean)}</div>
           </div>
           <div className="border border-gold-500/20 bg-gold-500/5 rounded-xl p-3 text-center">
@@ -222,10 +223,10 @@ export default function StatisticalForecast({ symbol }: { symbol: string }) {
           <GuideBanner
             summary="How often our AI's Buy/Sell/Hold signals were correct — did the price actually move in the predicted direction?"
             bullets={[
-              "Buy Accuracy = % of times the price went up after a Buy signal was given",
-              "Sell Accuracy = % of times the price went down after a Sell signal",
-              "Above 55% is good. Below 45% = worse than a coin flip",
-              "Small sample sizes (< 10 tested) may not be reliable — wait for more data",
+              "Checked by looking at price 30 days after each signal — did the move match the call?",
+              "Buy Accuracy = % of Buy signals where the price went up within 30 days",
+              "Sell Accuracy = % of Sell signals where the price went down. Hold = price stayed within ±5%",
+              "Above 55% is good. Below 45% = worse than a coin flip. Small samples (< 10) may not be reliable",
             ]}
           />
 
@@ -271,12 +272,13 @@ export default function StatisticalForecast({ symbol }: { symbol: string }) {
         </div>
 
         <GuideBanner
-          summary="Anomaly detection spots unusual price/volume events using Z-scores — how far a data point deviates from normal."
+          summary="Scans the last 30 days for unusual price/volume events by comparing each day against the 60-day baseline."
           bullets={[
-            "Z-score above 2 or below -2 is statistically unusual and worth attention",
-            "Volume spikes often precede major price moves — institutional buying/selling",
-            "Critical/High severity anomalies = something significant is happening",
-            "Bullish anomalies (green) = upward pressure. Bearish (red) = downward pressure",
+            "Z-score = how many standard deviations a value is from the 60-day average — above ±2 is unusual, ±3 is extreme",
+            "Pump/Dump = price is 3σ+ away from the 60-day mean — could be a breakout or unsustainable spike",
+            "Volume spike = trading volume 3x+ above average — often signals institutional activity",
+            "Gap up/down = opening price jumped 2%+ from previous close — news or overnight event",
+            "Bullish (green) = upward pressure. Bearish (red) = downward pressure",
           ]}
         />
 
@@ -307,7 +309,7 @@ export default function StatisticalForecast({ symbol }: { symbol: string }) {
       </div>
 
       <div className="text-[10px] text-slate-400 dark:text-slate-500 border-t border-slate-100 dark:border-navy-800 pt-2">
-        Statistical forecasting based on 60-day price history · Z-score anomaly detection · Not investment advice
+        Forecast centered on current price · Volatility from 60-day daily returns · Z-score anomaly detection · Not investment advice
       </div>
     </div>
   );

@@ -174,7 +174,10 @@ export default function PriceChart({ symbol }: { symbol: string }) {
             color: c.close >= c.open ? "rgba(16,185,129,0.35)" : "rgba(239,68,68,0.35)",
           }))
         );
-        chartRef.current?.timeScale().fitContent();
+        requestAnimationFrame(() => {
+          chartRef.current?.timeScale().resetTimeScale();
+          chartRef.current?.timeScale().fitContent();
+        });
       })
       .catch((e) => !cancelled && setError(e.message))
       .finally(() => !cancelled && setLoading(false));

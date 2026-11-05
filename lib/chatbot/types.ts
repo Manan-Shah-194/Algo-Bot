@@ -65,6 +65,14 @@ export interface StockAnalysis {
     confidence: number;
     explanation: string;
   };
+  news_sentiment?: {
+    summary: string;
+    news_count: number;
+    positive: number;
+    negative: number;
+    neutral: number;
+    headlines: { title: string; sentiment: string; score: number }[];
+  };
   data_quality: number;
   reasoning: string;
 }

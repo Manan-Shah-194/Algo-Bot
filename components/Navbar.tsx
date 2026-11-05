@@ -21,6 +21,7 @@ const SIDEBAR_SECTIONS = [
       { href: "/portfolio-tracking", label: "Portfolio Tracker", icon: "M3 10h18M3 14h18M3 18h18M3 6h18" },
       { href: "/discover", label: "Stock Discovery", icon: "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" },
       { href: "/ai-assistant", label: "AI Assistant", icon: "M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" },
+      { href: "/swing-analysis", label: "Swing Analysis", icon: "M3 17l6-6 4 4 8-9M17 6h4v4" },
       { href: "/alerts", label: "Alerts", icon: "M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" },
       { href: "/news", label: "Market News", icon: "M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z" },
     ],
@@ -40,7 +41,7 @@ const SIDEBAR_SECTIONS = [
   {
     title: "Portfolio Tools",
     items: [
-      { href: "/watchlist", label: "Watchlist Manager", icon: "M5 5a2 2 0 012-2h6a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V5z" },
+      { href: "/watchlist-manager", label: "AI Watchlist Manager", icon: "M5 5a2 2 0 012-2h6a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V5z" },
       { href: "/rebalance", label: "Rebalancing", icon: "M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" },
       { href: "/forecast", label: "Forecast", icon: "M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" },
       { href: "/risk-management", label: "Risk Management", icon: "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" },
@@ -58,6 +59,7 @@ const SIDEBAR_SECTIONS = [
       { href: "/sector-rotation", label: "Sector Rotation", icon: "M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" },
       { href: "/ma-scanner", label: "MA Scanner", icon: "M13 17h8m0 0V9m0 8l-8-8-4 4-6-6" },
       { href: "/backtesting", label: "Backtesting", icon: "M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" },
+      { href: "/multi-agent", label: "Multi-Agent Research", icon: "M12 2a3 3 0 100 6 3 3 0 000-6zM5 9a3 3 0 100 6 3 3 0 000-6zm14 0a3 3 0 100 6 3 3 0 000-6zM12 16a3 3 0 100 6 3 3 0 000-6zM7.5 7.5l3 2.5m3 0l3-2.5M7.5 13.5l3 2.5m3 0l3-2.5" },
     ],
   },
   {

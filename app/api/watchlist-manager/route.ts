@@ -20,7 +20,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    const result = await getWatchlistAnalysis();
+    const result = await getWatchlistAnalysis(auth.userId);
     return NextResponse.json(result);
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });

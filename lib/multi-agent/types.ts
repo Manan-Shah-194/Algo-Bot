@@ -10,6 +10,8 @@ export interface AgentOutput {
   risks: string[];
   data: Record<string, any>;
   timestamp: string;
+  method: "llm" | "deterministic";
+  model?: string;
 }
 
 export interface AgentConflict {
