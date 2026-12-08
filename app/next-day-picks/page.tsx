@@ -29,6 +29,9 @@ interface AINextDayReport {
   raw_bullish_count: number;
   raw_bearish_count: number;
   disclaimer: string;
+  model_source?: "gemini" | "groq" | "deterministic";
+  validation_note?: string;
+  diagnostics?: { eligible_instruments: number; daily_bullish_candidates: number; daily_bearish_candidates: number; historical_checked: number; historical_confirmed: number; bullish_picks: number; bearish_picks: number; rejected: Record<string, number> };
 }
 
 function formatDateLabel(dateStr: string): string {
@@ -193,6 +196,11 @@ export default function NextDayPicksPage() {
               Based on market data from {formatDateLabel(report.data_from_date)}
             </p>
           )}
+          {report?.model_source && (
+            <p className="text-[11px] text-slate-500 mt-1">
+              Model: {report.model_source === "deterministic" ? "deterministic scanner" : `${report.model_source} with validated candidates`}. {report.validation_note || ""}
+            </p>
+          )}
         </div>
         <button onClick={loadReport} disabled={loading}
           className="bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-900 dark:text-white font-medium px-4 py-2 rounded-xl text-sm flex items-center gap-2">
@@ -219,6 +227,13 @@ export default function NextDayPicksPage() {
 
       {report && (
         <div className="space-y-6">
+          {report.diagnostics && report.top_bullish.length === 0 && report.top_bearish.length === 0 && (
+            <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-700 dark:text-amber-300">
+              <p className="font-semibold">No stock passed the publication gate</p>
+              <p className="text-xs mt-1">Scanned {report.diagnostics.eligible_instruments} eligible NSE equity/ETF instruments; {report.diagnostics.daily_bullish_candidates} bullish and {report.diagnostics.daily_bearish_candidates} bearish daily candidates reached historical validation. {report.diagnostics.historical_confirmed} passed the historical check.</p>
+              {Object.keys(report.diagnostics.rejected).length > 0 && <p className="text-xs mt-1">Rejected: {Object.entries(report.diagnostics.rejected).map(([reason, count]) => `${reason.replaceAll("_", " ")} (${count})`).join(" · ")}</p>}
+            </div>
+          )}
           {/* Market Overview Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {/* Breadth */}

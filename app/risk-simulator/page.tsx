@@ -12,6 +12,7 @@ interface StressScore { score: number; rating: string; explanation: string; }
 interface RecoveryEstimate { estimated_days: number; confidence: number; factors: string[]; }
 interface DiversificationEffectiveness { pre_stress_score: number; post_stress_score: number; cushion_pct: number; effective: boolean; explanation: string; }
 interface SimulationResult {
+  data_quality: string; assumptions: string[];
   scenario: ScenarioDefinition; parameter_values: Record<string, number>;
   portfolio_impact_pct: number; portfolio_impact_amount: number; expected_drawdown_pct: number;
   holdings_impacts: HoldingImpact[]; sector_impacts: SectorImpactResult[];
@@ -112,6 +113,10 @@ export default function RiskSimulatorPage() {
 
       {result && !loading && (
         <div className="space-y-6">
+          <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400">
+            <p className="text-sm font-semibold">Scenario estimate — not a prediction</p>
+            {result.assumptions?.map((a, i) => <p key={i} className="text-xs mt-1">• {a}</p>)}
+          </div>
           {/* Impact Overview */}
           <div className="grid sm:grid-cols-4 gap-3">
             <div className="bg-white dark:bg-navy-800 rounded-xl border border-slate-200 dark:border-navy-700 p-4 text-center">

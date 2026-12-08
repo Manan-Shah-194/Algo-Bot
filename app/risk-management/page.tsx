@@ -42,6 +42,13 @@ function MetricsTab() {
   if (loading) return <Skeleton />;
   if (!metrics) return <p className="text-slate-400 text-center py-8">Failed to load metrics</p>;
 
+  if (metrics.data_status === "insufficient_history") {
+    return <div className="p-5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400">
+      <p className="font-semibold">Risk metrics are not ready yet</p>
+      <p className="text-sm mt-1">Only {metrics.snapshot_count ?? 0} portfolio snapshot(s) found. Capture at least 5 daily snapshots before VaR, Sharpe and drawdown metrics are displayed.</p>
+    </div>;
+  }
+
   const cards = [
     { label: "Value at Risk (95%)", value: fmt(metrics.var_95), desc: "Max expected daily loss at 95% confidence", color: metrics.var_95 < -0.02 ? "text-red-500" : "text-emerald-500" },
     { label: "CVaR (95%)", value: fmt(metrics.cvar_95), desc: "Expected loss in worst 5% of days", color: "text-red-500" },
@@ -70,6 +77,10 @@ function MetricsTab() {
 
 function SizingTab() {
   const [ticker, setTicker] = useState("");
+  const [accountValue, setAccountValue] = useState("100000");
+  const [riskPct, setRiskPct] = useState("1");
+  const [entryPrice, setEntryPrice] = useState("");
+  const [stopLoss, setStopLoss] = useState("");
   const [result, setResult] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +90,15 @@ function SizingTab() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/risk-management?tab=sizing&ticker=${encodeURIComponent(ticker.trim().toUpperCase())}`);
+      const qs = new URLSearchParams({
+        tab: "sizing",
+        ticker: ticker.trim().toUpperCase(),
+        account_value: accountValue,
+        risk_pct: riskPct,
+      });
+      if (entryPrice) qs.set("entry_price", entryPrice);
+      if (stopLoss) qs.set("stop_loss", stopLoss);
+      const res = await fetch(`/api/risk-management?${qs}`);
       if (!res.ok) throw new Error("Failed to compute sizing");
       setResult(await res.json());
     } catch (e: any) {
@@ -91,11 +110,20 @@ function SizingTab() {
 
   return (
     <div>
-      <div className="flex gap-2 mb-6">
-        <div className="flex-1">
+      <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-3">
+        <div className="lg:col-span-2">
           <TickerAutocomplete value={ticker} onChange={setTicker} placeholder="Enter ticker (e.g. RELIANCE)"
             className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 text-navy-950 dark:text-slate-100 text-sm" />
         </div>
+        {[{ label: "Account value", value: accountValue, set: setAccountValue, placeholder: "₹ 100000" }, { label: "Risk / trade %", value: riskPct, set: setRiskPct, placeholder: "1" }, { label: "Entry (optional)", value: entryPrice, set: setEntryPrice, placeholder: "Latest quote" }, { label: "Stop-loss", value: stopLoss, set: setStopLoss, placeholder: "Entry × 95%" }].map((field) => (
+          <label key={field.label} className="text-xs text-slate-400">
+            {field.label}
+            <input type="number" min="0" step="any" value={field.value} onChange={(e) => field.set(e.target.value)} placeholder={field.placeholder}
+              className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-navy-600 bg-white dark:bg-navy-800 text-navy-950 dark:text-slate-100 text-sm" />
+          </label>
+        ))}
+      </div>
+      <div className="flex justify-end mb-6">
         <button
           onClick={calculate}
           disabled={loading || !ticker.trim()}
@@ -107,6 +135,16 @@ function SizingTab() {
       {error && <p className="text-red-500 text-sm mb-4">{error}</p>}
       {result && (
         <div className="grid sm:grid-cols-2 gap-4">
+          <div className="sm:col-span-2 bg-blue-500/10 border border-blue-500/30 rounded-xl p-4">
+            <div className="grid sm:grid-cols-4 gap-3">
+              <div><p className="text-xs text-slate-400">Recommended quantity</p><p className="text-xl font-bold text-navy-950 dark:text-slate-100">{result.recommendedQuantity.toLocaleString("en-IN")}</p></div>
+              <div><p className="text-xs text-slate-400">Position value</p><p className="text-xl font-bold text-navy-950 dark:text-slate-100">{fmtINR(result.positionValue)}</p></div>
+              <div><p className="text-xs text-slate-400">Max loss at stop</p><p className="text-xl font-bold text-red-500">{fmtINR(result.maxLoss)}</p></div>
+              <div><p className="text-xs text-slate-400">Allocation</p><p className="text-xl font-bold text-navy-950 dark:text-slate-100">{(result.allocationPct * 100).toFixed(2)}%</p></div>
+            </div>
+            <p className="text-xs text-slate-500 mt-3">Entry ₹{result.entryPrice?.toFixed(2) || "—"} · Stop ₹{result.stopLoss?.toFixed(2) || "—"} · Risk budget {fmtINR(result.riskBudget)}</p>
+            {result.assumptions?.map((a: string) => <p key={a} className="text-xs text-amber-600 dark:text-amber-400 mt-1">⚠ {a}</p>)}
+          </div>
           {[
             { label: "Kelly Criterion", value: (result.kellySize * 100).toFixed(1) + "%", desc: "Mathematically optimal — aggressive" },
             { label: "Half Kelly (Recommended)", value: (result.halfKellySize * 100).toFixed(1) + "%", desc: "Conservative Kelly — safer for real use" },
@@ -124,7 +162,7 @@ function SizingTab() {
               Recommended: Allocate {(result.recommended * 100).toFixed(1)}% of portfolio to {result.ticker}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Capped between 1% (min) and 5% (max) per position for safety
+              Theoretical models are capped at 5%; quantity above is based on your account risk and stop-loss.
             </p>
           </div>
         </div>
@@ -149,6 +187,13 @@ function RecoveryTab() {
 
   if (loading) return <Skeleton />;
   if (!data) return <p className="text-slate-400 text-center py-8">Failed to load recovery data</p>;
+
+  if (data.data_status === "no_history") {
+    return <div className="p-5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400">
+      <p className="font-semibold">Drawdown history is not available yet</p>
+      <p className="text-sm mt-1">Capture a portfolio snapshot first. Without portfolio history, current drawdown and recovery numbers cannot be calculated.</p>
+    </div>;
+  }
 
   return (
     <div>
@@ -223,6 +268,7 @@ function StressTab() {
   const [selected, setSelected] = useState<string | null>(null);
   const [result, setResult] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/risk-management?tab=stress")
@@ -234,10 +280,13 @@ function StressTab() {
   async function runScenario(id: string) {
     setSelected(id);
     setLoading(true);
+    setError(null);
     try {
       const res = await fetch(`/api/risk-management?tab=stress&scenario=${id}`);
-      setResult(await res.json());
-    } catch {}
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "Stress test failed");
+      setResult(payload);
+    } catch (e: any) { setError(e.message || "Stress test failed"); }
     setLoading(false);
   }
 
@@ -273,9 +322,14 @@ function StressTab() {
       </div>
 
       {loading && <Skeleton />}
+      {error && <p className="mb-4 text-sm text-red-500">{error}</p>}
 
       {result && !loading && (
         <div>
+          <div className="mb-4 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400">
+            <p className="text-sm font-semibold">Scenario estimate — not a prediction</p>
+            {result.assumptions?.map((a: string) => <p key={a} className="text-xs mt-1">• {a}</p>)}
+          </div>
           <div className="grid sm:grid-cols-3 gap-4 mb-4">
             <div className="bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 shadow-card p-4">
               <p className="text-xs text-slate-400 uppercase">Portfolio Impact</p>

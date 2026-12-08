@@ -9,6 +9,8 @@ export interface RecoveryScenario {
 }
 
 export interface DrawdownRecoveryResult {
+  data_status: "ready" | "no_history";
+  snapshot_count: number;
   current_drawdown_pct: number;
   peak_value: number;
   current_value: number;
@@ -68,6 +70,8 @@ export async function computeDrawdownRecovery(): Promise<DrawdownRecoveryResult>
   }));
 
   return {
+    data_status: snapshots.length > 0 ? "ready" : "no_history",
+    snapshot_count: snapshots.length,
     current_drawdown_pct: Math.round(currentDrawdown * 100) / 100,
     peak_value: peakValue,
     current_value: currentValue,

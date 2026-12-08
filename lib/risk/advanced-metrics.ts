@@ -1,6 +1,9 @@
 import { getSnapshots, type Snapshot } from "@/lib/snapshots";
 
 export interface AdvancedMetrics {
+  data_status: "ready" | "insufficient_history";
+  snapshot_count: number;
+  observations: string[];
   var_95: number;
   cvar_95: number;
   sharpe: number;
@@ -89,17 +92,20 @@ export function calculateMaxDrawdown(values: number[]): number {
 
 export async function computeAdvancedMetrics(): Promise<AdvancedMetrics> {
   const empty: AdvancedMetrics = {
+    data_status: "insufficient_history",
+    snapshot_count: 0,
+    observations: ["At least 5 portfolio snapshots are required before risk metrics are meaningful."],
     var_95: 0, cvar_95: 0, sharpe: 0, sortino: 0, calmar: 0,
     daily_volatility: 0, annualized_volatility: 0, max_drawdown: 0,
   };
 
   try {
     const snapshots = await getSnapshots();
-    if (snapshots.length < 5) return empty;
+    if (snapshots.length < 5) return { ...empty, snapshot_count: snapshots.length };
 
     const values = snapshots.map((s) => s.current);
     const returns = calculateDailyReturns(values);
-    if (returns.length < 2) return empty;
+    if (returns.length < 2) return { ...empty, snapshot_count: snapshots.length };
 
     const maxDD = calculateMaxDrawdown(values);
     const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
@@ -107,6 +113,9 @@ export async function computeAdvancedMetrics(): Promise<AdvancedMetrics> {
     const dailyVol = Math.sqrt(variance);
 
     return {
+      data_status: "ready",
+      snapshot_count: snapshots.length,
+      observations: ["Metrics are calculated from captured portfolio snapshots."],
       var_95: calculateVaR(returns, 0.95),
       cvar_95: calculateCVaR(returns, 0.95),
       sharpe: calculateSharpeRatio(returns),

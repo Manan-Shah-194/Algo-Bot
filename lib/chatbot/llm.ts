@@ -9,6 +9,7 @@ export interface LLMMessage {
 export interface LLMResponse {
   content: string;
   finish_reason: "stop" | "length" | "error";
+  provider?: string;
   usage?: { input_tokens: number; output_tokens: number };
 }
 
@@ -99,7 +100,9 @@ export const geminiProvider: LLMProvider = {
 
 // ── Groq Provider ─────────────────────────────────────────────────────────────
 
-const GROQ_DEFAULT_MODEL = "llama-4-scout-17b-16e-instruct";
+// Llama 4 Scout was deprecated by Groq on 2026-07-17. Keep this configurable
+// so a model rotation does not require another code change.
+const GROQ_DEFAULT_MODEL = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
 const GROQ_API_BASE = "https://api.groq.com/openai/v1/chat/completions";
 
 function getGroqKey(): string {
@@ -158,6 +161,17 @@ export const groqProvider: LLMProvider = {
 // ── Provider Registry (with automatic fallback) ──────────────────────────────
 
 let activeProvider: LLMProvider = geminiProvider;
+let geminiBlockedUntil = 0;
+const GEMINI_RATE_LIMIT_COOLDOWN_MS = 60 * 60 * 1000;
+
+function getRateLimitCooldown(message: string): number {
+  const match = message.match(/retry in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+(?:\.\d+)?)s)?/i);
+  if (!match) return GEMINI_RATE_LIMIT_COOLDOWN_MS;
+  const hours = Number(match[1] || 0);
+  const minutes = Number(match[2] || 0);
+  const seconds = Number(match[3] || 0);
+  return Math.max(GEMINI_RATE_LIMIT_COOLDOWN_MS, (hours * 3600 + minutes * 60 + seconds) * 1000);
+}
 
 export function setLLMProvider(provider: LLMProvider): void {
   activeProvider = provider;
@@ -171,9 +185,18 @@ export async function generateResponse(
   messages: LLMMessage[],
   config?: LLMConfig
 ): Promise<LLMResponse> {
+  const geminiCoolingDown = activeProvider.name === "gemini" && Date.now() < geminiBlockedUntil;
   try {
-    return await activeProvider.generate(messages, config);
+    if (geminiCoolingDown) {
+      throw new Error("Gemini is temporarily rate-limited; using fallback provider");
+    }
+    const response = await activeProvider.generate(messages, config);
+    return { ...response, provider: activeProvider.name };
   } catch (primaryErr) {
+    const primaryMessage = (primaryErr as Error).message || "";
+    if (activeProvider.name === "gemini" && /(429|quota|rate.?limit)/i.test(primaryMessage)) {
+      geminiBlockedUntil = Date.now() + getRateLimitCooldown(primaryMessage);
+    }
     const fallback = activeProvider.name === "gemini" && process.env.GROQ_API_KEY
       ? groqProvider
       : activeProvider.name === "groq" && process.env.GEMINI_API_KEY
@@ -182,7 +205,15 @@ export async function generateResponse(
 
     if (!fallback) throw primaryErr;
 
-    console.warn(`${activeProvider.name} failed, falling back to ${fallback.name}:`, (primaryErr as Error).message);
-    return fallback.generate(messages, config);
+    if (!geminiCoolingDown) {
+      console.warn(`${activeProvider.name} failed, falling back to ${fallback.name}:`, (primaryErr as Error).message);
+    }
+    try {
+      const response = await fallback.generate(messages, config);
+      return { ...response, provider: fallback.name };
+    } catch (fallbackErr) {
+      console.error(`${fallback.name} fallback failed; caller will use its deterministic fallback:`, (fallbackErr as Error).message);
+      throw fallbackErr;
+    }
   }
 }

@@ -1,6 +1,6 @@
 import { generateResponse, type LLMMessage } from "../chatbot/llm";
 import { scanNextDayPicks, type NextDayScanResult, type StockSignal } from "./scanner";
-import { fetchFIIDIIActivity } from "./nse-data";
+import { fetchFIIDIIActivity, getLastTradingDate, getTargetDate } from "./nse-data";
 import { cached } from "../cache";
 
 const AI_PICK_TTL = 20 * 60 * 1000; // 20 min
@@ -32,6 +32,9 @@ export interface AINextDayReport {
   raw_bullish_count: number;
   raw_bearish_count: number;
   disclaimer: string;
+  model_source?: "gemini" | "groq" | "deterministic";
+  validation_note?: string;
+  diagnostics?: NextDayScanResult["diagnostics"];
 }
 
 function buildScanSummary(scan: NextDayScanResult, fiiDii: { fii_net: number; dii_net: number } | null): string {
@@ -56,6 +59,7 @@ function buildScanSummary(scan: NextDayScanResult, fiiDii: { fii_net: number; di
       s.deliveryPct !== null ? `Delivery: ${s.deliveryPct.toFixed(0)}%` : null,
       `Volume Surge: ${s.volumeSurge.toFixed(1)}x`,
       `Candle: body ${s.bodyPct}%, upper wick ${s.upperWickPct}%, lower wick ${s.lowerWickPct}%`,
+      `Historical confirmation: ${s.factors.historical.signal}`,
       s.bulkDeals.length > 0 ? `Bulk deals: ${s.bulkDeals.map(d => `${d.type} by ${d.client}`).join(", ")}` : null,
       s.blockDeals.length > 0 ? `Block deals: ${s.blockDeals.map(d => `${d.type} by ${d.client}`).join(", ")}` : null,
       `Reasons: ${s.reasons.join("; ")}`,
@@ -112,10 +116,13 @@ Rules:
 5. Bulk/block deals by known institutions (mutual funds, FIIs) are very strong signals.
 6. Close strength > 85 with above-average volume = likely gap-up opening next day.
 7. Be honest — if data is weak or signals are mixed, say so. Don't force picks.
-8. This is for BTST (Buy Today Sell Tomorrow) or next-day intraday plays.`;
+8. Select symbols only from the candidate lists supplied in the user message. Never invent a symbol or use an index, crypto, rights entitlement, SME-only series, or non-equity instrument.
+9. This is for BTST (Buy Today Sell Tomorrow) or next-day intraday plays.`;
 
 export async function generateAINextDayPicks(): Promise<AINextDayReport> {
-  return cached<AINextDayReport>("ai_next_day_picks", AI_PICK_TTL, async () => {
+  const dataDate = getLastTradingDate();
+  const targetDate = getTargetDate();
+  return cached<AINextDayReport>(`ai_next_day_picks:${dataDate}:${targetDate}`, AI_PICK_TTL, async () => {
     const [scan, fiiDii] = await Promise.all([
       scanNextDayPicks(),
       fetchFIIDIIActivity(),
@@ -136,6 +143,9 @@ export async function generateAINextDayPicks(): Promise<AINextDayReport> {
         raw_bullish_count: 0,
         raw_bearish_count: 0,
         disclaimer: "This is AI-generated analysis for educational purposes only. Not investment advice.",
+        model_source: "deterministic",
+        validation_note: "No eligible NSE equity/ETF candidates were available.",
+        diagnostics: scan.diagnostics,
       };
     }
 
@@ -151,18 +161,37 @@ export async function generateAINextDayPicks(): Promise<AINextDayReport> {
       const cleaned = response.content.replace(/```json\s*/gi, "").replace(/```\s*/g, "").trim();
       const parsed = JSON.parse(cleaned);
 
-      const mapPick = (p: any, dir: "bullish" | "bearish"): AINextDayPick => ({
-        symbol: p.symbol || "",
-        direction: dir,
-        conviction: p.conviction || "low",
-        expected_move_pct: p.expected_move_pct || { low: 0, mid: 0, high: 0 },
-        entry_strategy: p.entry_strategy || "",
-        stop_loss_pct: p.stop_loss_pct || 2,
-        target_pct: p.target_pct || 3,
-        risk_reward: p.risk_reward || 1.5,
-        reasoning: p.reasoning || "",
-        key_factors: p.key_factors || [],
-      });
+      const bullishCandidates = new Map(scan.bullish_picks.map(p => [p.symbol, p]));
+      const bearishCandidates = new Map(scan.bearish_picks.map(p => [p.symbol, p]));
+      const mapPick = (p: any, dir: "bullish" | "bearish"): AINextDayPick | null => {
+        const symbol = String(p?.symbol || "").trim().toUpperCase();
+        const candidate = (dir === "bullish" ? bullishCandidates : bearishCandidates).get(symbol);
+        if (!candidate) return null;
+        const stop = Number(p.stop_loss_pct);
+        const target = Number(p.target_pct);
+        const expected = p.expected_move_pct || {};
+        const low = Number(expected.low);
+        const mid = Number(expected.mid);
+        const high = Number(expected.high);
+        if (![stop, target, low, mid, high].every(Number.isFinite) || stop <= 0 || target <= 0 || target / stop < 1.5) return null;
+        return {
+          symbol,
+          direction: dir,
+          conviction: p.conviction === "high" || p.conviction === "medium" ? p.conviction : "low",
+          expected_move_pct: { low, mid, high },
+          entry_strategy: String(p.entry_strategy || "Wait for confirmation; avoid chasing a gap.").slice(0, 240),
+          stop_loss_pct: Math.min(5, Math.max(0.5, stop)),
+          target_pct: Math.min(12, Math.max(1, target)),
+          risk_reward: Math.round((target / stop) * 10) / 10,
+          reasoning: String(p.reasoning || candidate.reasons.join(". ")).slice(0, 600),
+          key_factors: Array.isArray(p.key_factors) ? p.key_factors.map(String).slice(0, 4) : candidate.reasons.slice(0, 4),
+        };
+      };
+      const bullish = (parsed.top_bullish || []).map((p: any) => mapPick(p, "bullish")).filter(Boolean).slice(0, 5) as AINextDayPick[];
+      const bearish = (parsed.top_bearish || []).map((p: any) => mapPick(p, "bearish")).filter(Boolean).slice(0, 5) as AINextDayPick[];
+      if (bullish.length === 0 && bearish.length === 0 && (scan.bullish_picks.length > 0 || scan.bearish_picks.length > 0)) {
+        throw new Error("AI output did not pass candidate and risk validation");
+      }
 
       return {
         scan_time: scan.scan_time,
@@ -173,13 +202,17 @@ export async function generateAINextDayPicks(): Promise<AINextDayReport> {
         market_breadth: scan.market_breadth,
         fii_dii_summary: parsed.fii_dii_summary || "FII/DII data not available.",
         total_scanned: scan.total_scanned,
-        top_bullish: (parsed.top_bullish || []).map((p: any) => mapPick(p, "bullish")),
-        top_bearish: (parsed.top_bearish || []).map((p: any) => mapPick(p, "bearish")),
+        top_bullish: bullish,
+        top_bearish: bearish,
         raw_bullish_count: scan.bullish_picks.length,
         raw_bearish_count: scan.bearish_picks.length,
         disclaimer: "This is AI-generated analysis for educational purposes only. Not investment advice. Always do your own research.",
+        model_source: response.provider === "groq" ? "groq" : "gemini",
+        validation_note: "AI picks were restricted to validated NSE equity/ETF candidates and checked for minimum 1.5:1 risk/reward.",
+        diagnostics: scan.diagnostics,
       };
-    } catch {
+    } catch (error) {
+      console.warn("Next-day AI output unavailable or failed validation; using deterministic validated candidates:", (error as Error).message);
       // Fallback without AI
       const mapSignal = (s: StockSignal): AINextDayPick => ({
         symbol: s.symbol,
@@ -212,6 +245,9 @@ export async function generateAINextDayPicks(): Promise<AINextDayReport> {
         raw_bullish_count: scan.bullish_picks.length,
         raw_bearish_count: scan.bearish_picks.length,
         disclaimer: "This is algorithm-generated analysis (AI unavailable). Not investment advice.",
+        model_source: "deterministic",
+        validation_note: "AI provider unavailable; showing only deterministic candidates that passed the scanner threshold.",
+        diagnostics: scan.diagnostics,
       };
     }
   });

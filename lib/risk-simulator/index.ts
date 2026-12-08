@@ -43,6 +43,10 @@ export async function runSimulation(
     buildHoldingInsights(),
   ]);
 
+  if (holdings.length === 0) {
+    throw new Error("No active holdings found. Add holdings first, then run a portfolio stress simulation.");
+  }
+
   const provider = getProvider();
   const fundamentalsMap = new Map<string, any>();
   await Promise.all(
@@ -53,6 +57,15 @@ export async function runSimulation(
       } catch { /* skip */ }
     })
   );
+
+  const fundamentalsCoverage = fundamentalsMap.size / holdings.length;
+  const assumptions = [
+    "Projected impact is a scenario estimate, not a backtest or price forecast.",
+    "Sector sensitivities are model assumptions; beta is used where fundamentals are available.",
+  ];
+  if (fundamentalsCoverage < 1) {
+    assumptions.push(`${holdings.length - fundamentalsMap.size} holding(s) lacked fundamentals and used neutral beta/sector defaults.`);
+  }
 
   const allocationAnalysis = snapshot ? analyzeAllocation(snapshot) : null;
   const riskAnalysis = snapshot ? analyzeRisk(snapshot, holdings) : null;
@@ -115,6 +128,8 @@ export async function runSimulation(
   holdingImpacts.sort((a, b) => a.impact_pct - b.impact_pct);
 
   return {
+    data_quality: "portfolio_based",
+    assumptions,
     scenario,
     parameter_values: paramValues,
     portfolio_impact_pct: round2(portfolioImpactPct),

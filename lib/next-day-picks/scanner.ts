@@ -1,5 +1,6 @@
-import { fetchBhavcopy, fetchDeliveryData, fetchBulkDeals, fetchBlockDeals, fetchGainersLosers, getLastTradingDate, getTargetDate, type NSEBhavEntry, type NSEDeliveryEntry, type NSEBulkDeal, type NSEBlockDeal } from "./nse-data";
+import { fetchBhavcopy, fetchDeliveryData, fetchBulkDeals, fetchBlockDeals, fetchGainersLosers, fetchFIIDIIActivity, getLastTradingDate, getTargetDate, type NSEBhavEntry, type NSEDeliveryEntry, type NSEBulkDeal, type NSEBlockDeal } from "./nse-data";
 import { cached } from "../cache";
+import { getProvider } from "../data-providers";
 
 const SCAN_TTL = 15 * 60 * 1000;
 
@@ -29,11 +30,13 @@ export interface StockSignal {
     momentum: { score: number; signal: string };
     candle: { score: number; signal: string };
     institutional: { score: number; signal: string };
+    historical: { score: number; signal: string };
   };
 
   totalScore: number; // -100 to +100 (positive = bullish, negative = bearish)
   direction: "bullish" | "bearish";
   confidence: number; // 0-100
+  historyConfirmed: boolean;
   reasons: string[];
   bulkDeals: { client: string; type: "BUY" | "SELL"; qty: number; price: number }[];
   blockDeals: { client: string; type: "BUY" | "SELL"; qty: number; price: number }[];
@@ -50,6 +53,16 @@ export interface NextDayScanResult {
   bearish_picks: StockSignal[];
   fii_dii: { fii_net: number; dii_net: number } | null;
   market_breadth: { advances: number; declines: number; unchanged: number };
+  diagnostics: {
+    eligible_instruments: number;
+    daily_bullish_candidates: number;
+    daily_bearish_candidates: number;
+    historical_checked: number;
+    historical_confirmed: number;
+    bullish_picks: number;
+    bearish_picks: number;
+    rejected: Record<string, number>;
+  };
 }
 
 function computeCloseStrength(o: number, h: number, l: number, c: number): number {
@@ -255,15 +268,64 @@ function scoreInstitutional(
   return { score, signal };
 }
 
+function average(values: number[]): number {
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+}
+
+async function confirmHistoricalSetup(symbol: string, currentClose: number, dataDate: string, direction: "bullish" | "bearish"): Promise<{ score: number; signal: string; confirmed: boolean; rejection?: string }> {
+  try {
+    const bars = await cached(`next-day-history:${dataDate}:${symbol}`, SCAN_TTL, () => getProvider().getHistoryOHLCV(symbol, "6mo"));
+    if (bars.length < 60) return { score: -20, signal: "Insufficient historical data", confirmed: false, rejection: "insufficient_history" };
+    const closes = bars.map(bar => bar.close).filter(value => Number.isFinite(value) && value > 0);
+    const volumes = bars.map(bar => bar.volume).filter(value => Number.isFinite(value) && value > 0);
+    if (closes.length < 60 || volumes.length < 25) return { score: -20, signal: "Historical volume/trend data unavailable", confirmed: false, rejection: "missing_history_volume" };
+
+    const last = closes[closes.length - 1]!;
+    const sma20 = average(closes.slice(-20));
+    const sma50 = average(closes.slice(-50));
+    const previous20Volumes = volumes.slice(-21, -1);
+    const currentVolume = volumes[volumes.length - 1]!;
+    const volumeRatio = currentVolume / Math.max(average(previous20Volumes), 1);
+    const return5 = closes.length >= 6 ? ((last / closes[closes.length - 6]!) - 1) * 100 : 0;
+    const return20 = closes.length >= 21 ? ((last / closes[closes.length - 21]!) - 1) * 100 : 0;
+    const priceGap = Math.abs(last - currentClose) / Math.max(currentClose, 1);
+    let score = 0;
+    if (last > sma20 && sma20 > sma50) score += 18;
+    else if (last > sma50) score += 8;
+    else score -= 18;
+    if (return20 > 4) score += 12;
+    else if (return20 > 0) score += 6;
+    else if (return20 < -4) score -= 12;
+    if (return5 > 0) score += 8;
+    else if (return5 < -4) score -= 8;
+    if (volumeRatio >= 1.2) score += 10;
+    else if (volumeRatio >= 0.8) score += 4;
+    else score -= 6;
+    const bullishConfirmed = last > sma50 && sma20 >= sma50 * 0.995 && return20 > -1 && volumeRatio >= 0.8 && priceGap < 0.15;
+    const bearishConfirmed = last < sma50 && sma20 <= sma50 * 1.005 && return20 < 1 && volumeRatio >= 0.8 && priceGap < 0.15;
+    const confirmed = direction === "bullish" ? bullishConfirmed : bearishConfirmed;
+    return {
+      score,
+      signal: `6M ${direction === "bullish" ? "bullish" : "bearish"} trend ${direction === "bullish" ? (last > sma20 && sma20 > sma50 ? "aligned" : "mixed") : (last < sma20 && sma20 < sma50 ? "aligned" : "mixed")}; 5D ${return5 >= 0 ? "+" : ""}${return5.toFixed(1)}%, 20D ${return20 >= 0 ? "+" : ""}${return20.toFixed(1)}%, volume ${volumeRatio.toFixed(1)}x`,
+      confirmed,
+      rejection: confirmed ? undefined : direction === "bullish" ? "trend_or_momentum_not_confirmed" : "bearish_trend_not_confirmed",
+    };
+  } catch {
+    return { score: -20, signal: "Historical confirmation unavailable", confirmed: false, rejection: "history_provider_error" };
+  }
+}
+
 export async function scanNextDayPicks(): Promise<NextDayScanResult> {
-  return cached<NextDayScanResult>("next_day_scan", SCAN_TTL, async () => {
+  const dataDate = getLastTradingDate();
+  return cached<NextDayScanResult>(`next_day_scan:${dataDate}`, SCAN_TTL, async () => {
     let bhavData: NSEBhavEntry[] = [];
     let fetchError: string | null = null;
-    const [deliveryData, bulkDeals, blockDeals, gl] = await Promise.all([
+    const [deliveryData, bulkDeals, blockDeals, gl, fiiDii] = await Promise.all([
       fetchDeliveryData().catch(() => [] as NSEDeliveryEntry[]),
       fetchBulkDeals().catch(() => [] as NSEBulkDeal[]),
       fetchBlockDeals().catch(() => [] as NSEBlockDeal[]),
       fetchGainersLosers().catch(() => ({ gainers: [] as NSEBhavEntry[], losers: [] as NSEBhavEntry[] })),
+      fetchFIIDIIActivity().catch(() => null),
     ]);
     try {
       bhavData = await fetchBhavcopy();
@@ -272,21 +334,22 @@ export async function scanNextDayPicks(): Promise<NextDayScanResult> {
       console.error("Bhavcopy error:", fetchError);
     }
 
-    const dataFromDate = getLastTradingDate();
+    const dataFromDate = dataDate;
     const targetDate = getTargetDate();
 
     if (bhavData.length === 0) {
       return {
         scan_time: new Date().toISOString(),
-        market_date: new Date().toISOString().split("T")[0]!,
+        market_date: dataFromDate,
         target_date: targetDate,
         data_from_date: dataFromDate,
         fetch_error: fetchError,
         total_scanned: 0,
         bullish_picks: [],
         bearish_picks: [],
-        fii_dii: null,
+        fii_dii: fiiDii ? { fii_net: fiiDii.fii_net, dii_net: fiiDii.dii_net } : null,
         market_breadth: { advances: 0, declines: 0, unchanged: 0 },
+        diagnostics: { eligible_instruments: 0, daily_bullish_candidates: 0, daily_bearish_candidates: 0, historical_checked: 0, historical_confirmed: 0, bullish_picks: 0, bearish_picks: 0, rejected: {} },
       };
     }
 
@@ -378,26 +441,62 @@ export async function scanNextDayPicks(): Promise<NextDayScanResult> {
           momentum,
           candle,
           institutional,
+          historical: { score: 0, signal: "Historical confirmation pending" },
         },
         totalScore,
         direction: totalScore >= 0 ? "bullish" : "bearish",
         confidence,
+        historyConfirmed: false,
         reasons,
         bulkDeals: bDeals,
         blockDeals: blDeals,
       });
     }
 
-    // Sort by absolute score and pick top picks
+    // Validate only the strongest daily candidates against stock-specific history.
+    const historyCandidates = [...signals]
+      .filter(signal => Math.abs(signal.totalScore) >= 25)
+      .sort((a, b) => Math.abs(b.totalScore) - Math.abs(a.totalScore))
+      .slice(0, 60);
+    const diagnostics = {
+      eligible_instruments: bhavData.length,
+      daily_bullish_candidates: historyCandidates.filter(signal => signal.totalScore >= 25).length,
+      daily_bearish_candidates: historyCandidates.filter(signal => signal.totalScore <= -25).length,
+      historical_checked: 0,
+      historical_confirmed: 0,
+      bullish_picks: 0,
+      bearish_picks: 0,
+      rejected: {} as Record<string, number>,
+    };
+    for (let i = 0; i < historyCandidates.length; i += 6) {
+      const batch = historyCandidates.slice(i, i + 6);
+      const checks = await Promise.all(batch.map(signal => confirmHistoricalSetup(signal.symbol, signal.close, dataFromDate, signal.direction)));
+      batch.forEach((signal, index) => {
+        const check = checks[index]!;
+        diagnostics.historical_checked += 1;
+        if (check.confirmed) diagnostics.historical_confirmed += 1;
+        else if (check.rejection) diagnostics.rejected[check.rejection] = (diagnostics.rejected[check.rejection] || 0) + 1;
+        signal.factors.historical = { score: check.score, signal: check.signal };
+        signal.totalScore += check.score;
+        signal.historyConfirmed = check.confirmed;
+        if (Math.abs(check.score) >= 5) signal.reasons.push(check.signal);
+        signal.direction = signal.totalScore >= 0 ? "bullish" : "bearish";
+        signal.confidence = Math.min(95, Math.max(10, Math.round(Math.abs(signal.totalScore) * 1.2)));
+      });
+    }
+
+    // Sort by validated score and pick only historically confirmed candidates.
     const bullish = signals
-      .filter(s => s.totalScore > 15)
+      .filter(s => s.historyConfirmed && s.totalScore >= 45 && s.reasons.length >= 3)
       .sort((a, b) => b.totalScore - a.totalScore)
       .slice(0, 20);
 
     const bearish = signals
-      .filter(s => s.totalScore < -15)
+      .filter(s => s.historyConfirmed && s.totalScore <= -45 && s.reasons.length >= 3)
       .sort((a, b) => a.totalScore - b.totalScore)
       .slice(0, 20);
+    diagnostics.bullish_picks = bullish.length;
+    diagnostics.bearish_picks = bearish.length;
 
     // Market breadth
     const advances = bhavData.filter(b => b.changePct > 0).length;
@@ -406,15 +505,16 @@ export async function scanNextDayPicks(): Promise<NextDayScanResult> {
 
     return {
       scan_time: new Date().toISOString(),
-      market_date: new Date().toISOString().split("T")[0]!,
+      market_date: dataFromDate,
       target_date: targetDate,
       data_from_date: dataFromDate,
       fetch_error: null,
       total_scanned: bhavData.length,
       bullish_picks: bullish,
       bearish_picks: bearish,
-      fii_dii: null,
+      fii_dii: fiiDii ? { fii_net: fiiDii.fii_net, dii_net: fiiDii.dii_net } : null,
       market_breadth: { advances, declines, unchanged },
+      diagnostics,
     };
   });
 }

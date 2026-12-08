@@ -19,6 +19,8 @@ export function useStreamingSocket({
   onMessage,
   enabled = true,
 }: UseStreamingSocketOptions) {
+  const devStreamingEnabled = process.env.NEXT_PUBLIC_ENABLE_DEV_STREAMING === "true";
+  const canStream = enabled && (process.env.NODE_ENV !== "development" || devStreamingEnabled);
   const wsRef = useRef<WebSocket | null>(null);
   const retriesRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -28,7 +30,7 @@ export function useStreamingSocket({
   onMessageRef.current = onMessage;
 
   const connect = useCallback(() => {
-    if (!enabled) return;
+    if (!canStream) return;
 
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${window.location.host}/ws`;
@@ -62,7 +64,7 @@ export function useStreamingSocket({
     };
 
     ws.onerror = () => ws.close();
-  }, [enabled, tickers]);
+  }, [canStream, tickers]);
 
   useEffect(() => {
     connect();

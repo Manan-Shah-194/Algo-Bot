@@ -19,7 +19,16 @@ export async function GET(req: Request) {
     if (tab === "sizing") {
       const ticker = searchParams.get("ticker");
       if (!ticker) return NextResponse.json({ error: "ticker required" }, { status: 400 });
-      const result = await calculatePositionSize(ticker);
+      const numberParam = (name: string) => {
+        const value = Number(searchParams.get(name));
+        return Number.isFinite(value) && value > 0 ? value : undefined;
+      };
+      const result = await calculatePositionSize(ticker, 0.55, 0.08, 0.04, {
+        accountValue: numberParam("account_value"),
+        riskPerTradePct: numberParam("risk_pct"),
+        entryPrice: numberParam("entry_price"),
+        stopLoss: numberParam("stop_loss"),
+      });
       return NextResponse.json(result);
     }
 

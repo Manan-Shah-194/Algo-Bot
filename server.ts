@@ -11,7 +11,8 @@ const handle = app.getRequestHandler();
 app.prepare().then(() => {
   const server = createServer((req, res) => handle(req, res));
 
-  initStreamingServer(server);
+  const streamingEnabled = process.env.NODE_ENV !== "development" || process.env.ENABLE_DEV_STREAMING === "true";
+  if (streamingEnabled) initStreamingServer(server);
 
   const feed = getPriceFeedService();
   feed.start(10_000);

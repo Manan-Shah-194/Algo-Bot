@@ -12,8 +12,8 @@ import {
   type OHLCVBar,
 } from "../indicators";
 
-export type SwingSetupCategory = "breakout" | "pullback" | "reversal" | "breakdown" | "watch";
-export type SwingDirection = "long" | "short" | "watch";
+export type SwingSetupCategory = "breakout" | "pullback" | "reversal" | "watch";
+export type SwingDirection = "long" | "watch";
 
 export interface SwingScanResult {
   ticker: string;
@@ -56,6 +56,7 @@ export interface SwingScanPage {
 }
 
 const SCAN_TTL = 10 * 60 * 1000;
+const SCAN_CACHE_VERSION = "v2";
 const CONCURRENCY = 8;
 
 function round(value: number, decimals = 2): number {
@@ -146,23 +147,20 @@ function scanBars(ticker: string, bars: OHLCVBar[]): SwingScanResult | null {
   const atrValue = atr(bars);
   const atrPercent = atrValue ? (atrValue / price) * 100 : null;
   const previous20High = Math.max(...bars.slice(-21, -1).map(bar => bar.high));
-  const previous20Low = Math.min(...bars.slice(-21, -1).map(bar => bar.low));
   const previousClose = bars.at(-2)!.close;
   const bullishCandle = bars.at(-1)!.close > bars.at(-1)!.open && bars.at(-1)!.close > previousClose;
-  const bearishCandle = bars.at(-1)!.close < bars.at(-1)!.open && bars.at(-1)!.close < previousClose;
   const breakout = price > previous20High && previousClose <= previous20High * 1.005;
-  const breakdown = price < previous20Low && previousClose >= previous20Low * 0.995;
   const nearSupport = levels.support != null && ((price - levels.support) / price) <= 0.035;
-  const nearResistance = levels.resistance != null && ((levels.resistance - price) / price) <= 0.035;
   const pullback = trend === "uptrend" && (nearSupport || (sma20 != null && Math.abs(price - sma20) / price <= 0.03)) && price >= (sma50 ?? 0);
-  const shortPullback = trend === "downtrend" && (nearResistance || (sma20 != null && Math.abs(price - sma20) / price <= 0.03)) && (sma50 == null || price <= sma50);
   const bullishReversal = nearSupport && bullishCandle && (rsi14 == null || rsi14 < 55);
-  const bearishReversal = nearResistance && bearishCandle && (rsi14 == null || rsi14 > 45);
   const volumeConfirmed = volumeRatio != null && volumeRatio >= 1.2;
-  const trendAlignedLong = trend === "uptrend" && (sma20 == null || price > sma20) && (slope50 == null || slope50 >= -0.2);
-  const trendAlignedShort = trend === "downtrend" && (sma20 == null || price < sma20) && (slope50 == null || slope50 <= 0.2);
-  const momentumLong = (rsi14 == null || (rsi14 >= 45 && rsi14 <= 72)) && (macdValue == null || macdValue.histogram >= 0);
-  const momentumShort = (rsi14 == null || (rsi14 >= 28 && rsi14 <= 55)) && (macdValue == null || macdValue.histogram <= 0);
+  const longStructure = trend === "uptrend"
+    && (sma50 == null || price > sma50)
+    && (sma200 == null || price > sma200)
+    && (slope50 == null || slope50 > 0);
+  const trendAlignedLong = longStructure && (sma20 == null || price > sma20) && (slope20 == null || slope20 > 0);
+  const momentumLong = rsi14 != null && rsi14 >= 45 && rsi14 <= 72 && macdValue != null && macdValue.histogram >= 0;
+  const pullbackVolume = volumeRatio != null && volumeRatio >= 0.8;
   const squeeze = bands != null && bands.width < 12;
 
   let category: SwingSetupCategory = "watch";
@@ -180,15 +178,7 @@ function scanBars(ticker: string, bars: OHLCVBar[]): SwingScanResult | null {
     if (volumeConfirmed) { score += 18; confirmations.push(`Volume is ${volumeRatio!.toFixed(1)}x the 20-day average`); }
     else warnings.push("Breakout volume is not yet convincing");
     if (bullishCandle) { score += 8; confirmations.push("Breakout candle closed bullish"); }
-  } else if (breakdown && trendAlignedShort) {
-    category = "breakdown";
-    direction = "short";
-    score += 28;
-    reasons.push("Price closed below the previous 20-day low");
-    if (volumeConfirmed) { score += 18; confirmations.push(`Volume is ${volumeRatio!.toFixed(1)}x the 20-day average`); }
-    else warnings.push("Breakdown volume is not yet convincing");
-    if (bearishCandle) { score += 8; confirmations.push("Breakdown candle closed bearish"); }
-  } else if (pullback && trendAlignedLong) {
+  } else if (pullback && longStructure) {
     category = "pullback";
     direction = "long";
     score += 25;
@@ -196,14 +186,6 @@ function scanBars(ticker: string, bars: OHLCVBar[]): SwingScanResult | null {
     if (bullishCandle) { score += 12; confirmations.push("Buyers are showing up on the latest candle"); }
     else warnings.push("Wait for a bullish confirmation candle");
     if (slope20 != null && slope20 > 0) { score += 8; confirmations.push("20-day average is rising"); }
-  } else if (shortPullback && trendAlignedShort) {
-    category = "pullback";
-    direction = "short";
-    score += 25;
-    reasons.push("Downtrend is retracing into a resistance or moving-average zone");
-    if (bearishCandle) { score += 12; confirmations.push("Sellers are showing up on the latest candle"); }
-    else warnings.push("Wait for a bearish confirmation candle");
-    if (slope20 != null && slope20 < 0) { score += 8; confirmations.push("20-day average is falling"); }
   } else if (bullishReversal) {
     category = "reversal";
     direction = "long";
@@ -211,46 +193,42 @@ function scanBars(ticker: string, bars: OHLCVBar[]): SwingScanResult | null {
     reasons.push("Price is testing support with a bullish reversal candle");
     if (rsi14 != null && rsi14 < 40) { score += 10; confirmations.push(`RSI is recovering from an oversold area (${rsi14.toFixed(0)})`); }
     else warnings.push("RSI is not deeply oversold; confirmation matters");
-  } else if (bearishReversal) {
-    category = "reversal";
-    direction = "short";
-    score += 27;
-    reasons.push("Price is testing resistance with a bearish rejection candle");
-    if (rsi14 != null && rsi14 > 60) { score += 10; confirmations.push(`RSI is rolling over from an elevated area (${rsi14.toFixed(0)})`); }
-    else warnings.push("RSI is not deeply overbought; confirmation matters");
   } else if (squeeze) {
     category = "watch";
-    direction = trend === "downtrend" ? "short" : "long";
+    direction = "watch";
     score += 15;
-    reasons.push("Volatility is compressed; a directional move may be developing");
-    warnings.push("Wait for a confirmed breakout with volume");
+    reasons.push("Volatility is compressed; wait for a bullish breakout before considering a long trade");
+    warnings.push("Watch only — no directional trade is recommended yet");
   } else {
     reasons.push("No complete swing trigger yet; keep this stock on watch only if the structure improves");
   }
 
   const isLong = direction === "long";
-  const isShort = direction === "short";
   const fallbackRisk = atrValue ?? price * 0.02;
   const support = levels.support;
   const resistance = levels.resistance;
   const entry = price;
-  let stop = isLong ? (support != null && support < entry ? support - fallbackRisk * 0.15 : entry - fallbackRisk) : isShort ? (resistance != null && resistance > entry ? resistance + fallbackRisk * 0.15 : entry + fallbackRisk) : entry - fallbackRisk;
-  let target = isLong ? (resistance != null && resistance > entry ? resistance : entry + fallbackRisk * 2) : isShort ? (support != null && support < entry ? support : entry - fallbackRisk * 2) : entry + fallbackRisk * 2;
+  let stop = isLong ? (support != null && support < entry ? support - fallbackRisk * 0.15 : entry - fallbackRisk) : entry - fallbackRisk;
+  let target = isLong ? (resistance != null && resistance > entry ? resistance : entry + fallbackRisk * 2) : entry + fallbackRisk * 2;
   stop = Math.max(0.01, stop);
   if (isLong && target <= entry) target = entry + fallbackRisk * 2;
-  if (isShort && target >= entry) target = Math.max(0.01, entry - fallbackRisk * 2);
   const risk = Math.abs(entry - stop);
   const reward = Math.abs(target - entry);
   const riskReward = risk > 0 ? round(reward / risk, 1) : 0;
-  if ((isLong || isShort) && riskReward >= 2) { score += 10; confirmations.push(`Projected reward-to-risk is ${riskReward}:1`); }
-  else if (isLong || isShort) { score -= 10; warnings.push(`Projected reward-to-risk is only ${riskReward}:1`); }
+  if (isLong && riskReward >= 2) { score += 10; confirmations.push(`Projected reward-to-risk is ${riskReward}:1`); }
+  else if (isLong) { score -= 10; warnings.push(`Projected reward-to-risk is only ${riskReward}:1`); }
   if (atrPercent != null && (atrPercent < 1 || atrPercent > 8)) warnings.push(atrPercent < 1 ? "Low volatility may limit the swing" : "High volatility needs smaller position sizing");
-  if (sma200 != null && ((isLong && price < sma200) || (isShort && price > sma200))) warnings.push("Price is against the 200-day trend");
+  if (sma200 != null && isLong && price < sma200) warnings.push("Price is against the 200-day trend");
   if (!momentumLong && isLong) warnings.push("Momentum is mixed; avoid chasing without confirmation");
-  if (!momentumShort && isShort) warnings.push("Momentum is mixed; avoid chasing without confirmation");
 
   score = clamp(score, 0, 100);
-  const status: SwingScanResult["status"] = score >= 70 && confirmations.length >= 2 ? "confirmed" : score >= 50 ? "forming" : "not_ready";
+  const setupConfirmation = isLong && longStructure && (
+    (category === "breakout" && volumeConfirmed && bullishCandle && momentumLong) ||
+    ((category === "pullback" || category === "reversal") && pullbackVolume && bullishCandle && momentumLong)
+  );
+  const status: SwingScanResult["status"] = setupConfirmation && riskReward >= 2 && score >= 70 && confirmations.length >= 2
+    ? "confirmed"
+    : score >= 50 ? "forming" : "not_ready";
   if (status === "not_ready") direction = "watch";
   const entryBand = Math.max(fallbackRisk * 0.2, entry * 0.005);
 
@@ -285,7 +263,7 @@ function scanBars(ticker: string, bars: OHLCVBar[]): SwingScanResult | null {
 }
 
 async function scanTicker(ticker: string): Promise<SwingScanResult | null> {
-  return cached(`swing-scan:${ticker}`, SCAN_TTL, async () => {
+  return cached(`swing-scan:${SCAN_CACHE_VERSION}:${ticker}`, SCAN_TTL, async () => {
     const provider = getProvider();
     const bars = await provider.getHistoryOHLCV(ticker, "1y");
     return scanBars(ticker, bars);
@@ -302,8 +280,14 @@ export async function scanSwingUniverse(
   universe: UniverseSource = "all_nse",
   offset = 0,
   limit = 50,
+  signal?: AbortSignal,
 ): Promise<SwingScanPage> {
+  const throwIfAborted = () => {
+    if (signal?.aborted) throw new DOMException("Swing scan cancelled", "AbortError");
+  };
+  throwIfAborted();
   const tickers = await getUniverse(universe);
+  throwIfAborted();
   const safeOffset = Math.max(0, Math.floor(offset));
   const safeLimit = clamp(Math.floor(limit), 1, 100);
   const pageTickers = tickers.slice(safeOffset, safeOffset + safeLimit);
@@ -311,6 +295,7 @@ export async function scanSwingUniverse(
   const failed: string[] = [];
 
   for (let index = 0; index < pageTickers.length; index += CONCURRENCY) {
+    throwIfAborted();
     const batch = pageTickers.slice(index, index + CONCURRENCY);
     const settled = await Promise.allSettled(batch.map(scanTicker));
     settled.forEach((result, batchIndex) => {

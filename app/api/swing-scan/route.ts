@@ -33,9 +33,10 @@ export async function GET(req: NextRequest) {
   const limit = Number(params.get("limit") || 50);
 
   try {
-    const result = await scanSwingUniverse(universe, offset, limit);
+    const result = await scanSwingUniverse(universe, offset, limit, req.signal);
     return NextResponse.json(result);
   } catch (error: any) {
+    if (error?.name === "AbortError") return new NextResponse(null, { status: 499 });
     return NextResponse.json({ error: String(error?.message || error) }, { status: 500 });
   }
 }

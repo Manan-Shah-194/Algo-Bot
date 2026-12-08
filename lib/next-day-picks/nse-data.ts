@@ -129,6 +129,7 @@ export interface NSEMarketActivity {
   dii_buy: number;
   dii_sell: number;
   dii_net: number;
+  as_of_date: string;
 }
 
 let _nseCookies: string = "";
@@ -179,7 +180,7 @@ async function getNSECookies(force = false): Promise<string> {
   }
 }
 
-async function nseFetch(url: string, retries = 3): Promise<any> {
+export async function nseFetch(url: string, retries = 3): Promise<any> {
   let lastErr: Error | null = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -217,9 +218,58 @@ async function nseFetch(url: string, retries = 3): Promise<any> {
   throw lastErr || new Error(`NSE fetch failed after ${retries + 1} attempts: ${url}`);
 }
 
+/** Fetch an NSE endpoint/archive that returns XML or another text payload. */
+export async function nseFetchText(url: string, retries = 3): Promise<string> {
+  let lastErr: Error | null = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      if (attempt > 0) await new Promise(r => setTimeout(r, 800 * attempt));
+      const cookies = await getNSECookies(attempt > 0);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+      const res = await fetch(url, {
+        headers: { ...NSE_HEADERS, Cookie: cookies, Referer: "https://www.nseindia.com/" },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (res.status === 401 || res.status === 403) {
+        _nseCookies = "";
+        _nseCookieTime = 0;
+        lastErr = new Error(`NSE archive ${res.status}: auth failed on attempt ${attempt + 1}`);
+        continue;
+      }
+      // A missing XBRL archive is permanent for that filing; retrying it four
+      // times only slows ticker analysis and floods the dev log.
+      if (res.status === 400 || res.status === 404 || res.status === 410) {
+        throw new Error(`NSE archive ${res.status}: ${url}`);
+      }
+      if (!res.ok) throw new Error(`NSE archive ${res.status}: ${url}`);
+      const text = await res.text();
+      if (text.trim()) return text;
+      throw new Error("NSE returned an empty text payload");
+    } catch (e: any) {
+      lastErr = e;
+      if (/^NSE archive (400|404|410):/.test(String(e?.message || ""))) throw e;
+      console.warn(`NSE text fetch attempt ${attempt + 1}/${retries + 1} failed for ${url}:`, e.message);
+    }
+  }
+  throw lastErr || new Error(`NSE text fetch failed after ${retries + 1} attempts: ${url}`);
+}
+
+function isEligibleSymbol(symbol: string, series: string): boolean {
+  const s = symbol.trim().toUpperCase();
+  const normalizedSeries = series.trim().toUpperCase();
+  if (!s || s.length > 30 || !/^[A-Z0-9&-]+$/.test(s)) return false;
+  if (normalizedSeries !== "EQ" && normalizedSeries !== "BE") return false;
+  if (/-(RE|RS|PP|R|RIGHTS?)$/i.test(s)) return false;
+  if (/^(NIFTY|BANKNIFTY|FINNIFTY|SENSEX|MIDCAP|CNX)/i.test(s)) return false;
+  return true;
+}
+
 function mapToEntry(d: any): NSEBhavEntry | null {
   const symbol = d.symbol || d.metadata?.symbol;
-  if (!symbol || symbol.startsWith("NIFTY") || symbol.includes(" ")) return null;
+  const series = String(d.series || d.metadata?.series || "EQ").toUpperCase();
+  if (!symbol || !isEligibleSymbol(String(symbol), series)) return null;
   const close = d.lastPrice || d.close || d.ltp || d.iep || 0;
   if (!close || close <= 0) return null;
   const pctChange = d.pChange || d.perChange || 0;
@@ -232,7 +282,7 @@ function mapToEntry(d: any): NSEBhavEntry | null {
   const low = d.dayLow || d.low || close;
   return {
     symbol,
-    series: d.series || "EQ",
+    series,
     open,
     high,
     low,
@@ -251,7 +301,7 @@ function mapToEntry(d: any): NSEBhavEntry | null {
  * Uses multiple NSE endpoints with fallback chain.
  */
 export async function fetchBhavcopy(): Promise<NSEBhavEntry[]> {
-  return cached<NSEBhavEntry[]>("nse_bhavcopy", DATA_TTL, async () => {
+  return cached<NSEBhavEntry[]>("nse_bhavcopy_v2", DATA_TTL, async () => {
     const seen = new Set<string>();
     const entries: NSEBhavEntry[] = [];
 
@@ -315,7 +365,7 @@ export async function fetchBhavcopy(): Promise<NSEBhavEntry[]> {
  * Fetch delivery data from NSE
  */
 export async function fetchDeliveryData(): Promise<NSEDeliveryEntry[]> {
-  return cached<NSEDeliveryEntry[]>("nse_delivery", DATA_TTL, async () => {
+  return cached<NSEDeliveryEntry[]>("nse_delivery_v2", DATA_TTL, async () => {
     try {
       // Pre-open data includes delivery info in metadata
       const json = await nseFetch("https://www.nseindia.com/api/market-data-pre-open?key=ALL");
@@ -339,7 +389,7 @@ export async function fetchDeliveryData(): Promise<NSEDeliveryEntry[]> {
  * Fetch bulk deals from NSE
  */
 export async function fetchBulkDeals(): Promise<NSEBulkDeal[]> {
-  return cached<NSEBulkDeal[]>("nse_bulk_deals", DATA_TTL, async () => {
+  return cached<NSEBulkDeal[]>("nse_bulk_deals_v2", DATA_TTL, async () => {
     try {
       const json = await nseFetch("https://www.nseindia.com/api/snapshot-capital-market-largedeal");
       const data: any[] = json.BULK_DEALS_DATA || json.data || [];
@@ -348,9 +398,9 @@ export async function fetchBulkDeals(): Promise<NSEBulkDeal[]> {
         symbol: d.symbol || d.SYMBOL || "",
         clientName: d.clientName || d.CLIENT_NAME || "",
         tradeType: (d.buySell || d.BUY_SELL || "").toUpperCase().startsWith("B") ? "BUY" as const : "SELL" as const,
-        quantity: parseInt(d.quantity || d.QUANTITY || "0") || 0,
-        price: parseFloat(d.tradePrice || d.TRADE_PRICE || "0") || 0,
-        date: d.dealDate || d.DEAL_DATE || "",
+        quantity: parseInt(d.quantity || d.QUANTITY || d.qty || d.QTY || "0") || 0,
+        price: parseFloat(d.tradePrice || d.TRADE_PRICE || d.watp || d.WATP ||  "0") || 0,
+        date: d.dealDate || d.DEAL_DATE || d.date || "",
       })).filter(d => d.symbol);
     } catch {
       return [];
@@ -362,7 +412,7 @@ export async function fetchBulkDeals(): Promise<NSEBulkDeal[]> {
  * Fetch block deals from NSE
  */
 export async function fetchBlockDeals(): Promise<NSEBlockDeal[]> {
-  return cached<NSEBlockDeal[]>("nse_block_deals", DATA_TTL, async () => {
+  return cached<NSEBlockDeal[]>("nse_block_deals_v2", DATA_TTL, async () => {
     try {
       const json = await nseFetch("https://www.nseindia.com/api/snapshot-capital-market-largedeal");
       const data: any[] = json.BLOCK_DEALS_DATA || [];
@@ -371,9 +421,9 @@ export async function fetchBlockDeals(): Promise<NSEBlockDeal[]> {
         symbol: d.symbol || d.SYMBOL || "",
         clientName: d.clientName || d.CLIENT_NAME || "",
         tradeType: (d.buySell || d.BUY_SELL || "").toUpperCase().startsWith("B") ? "BUY" as const : "SELL" as const,
-        quantity: parseInt(d.quantity || d.QUANTITY || "0") || 0,
-        price: parseFloat(d.tradePrice || d.TRADE_PRICE || "0") || 0,
-        date: d.dealDate || d.DEAL_DATE || "",
+        quantity: parseInt(d.quantity || d.QUANTITY || d.qty || d.QTY || "0") || 0,
+        price: parseFloat(d.tradePrice || d.TRADE_PRICE || d.watp || d.WATP ||  "0") || 0,
+        date: d.dealDate || d.DEAL_DATE || d.date || "",
       })).filter(d => d.symbol);
     } catch {
       return [];
@@ -385,16 +435,26 @@ export async function fetchBlockDeals(): Promise<NSEBlockDeal[]> {
  * Fetch FII/DII activity
  */
 export async function fetchFIIDIIActivity(): Promise<NSEMarketActivity | null> {
-  return cached<NSEMarketActivity | null>("nse_fii_dii", DATA_TTL, async () => {
+  return cached<NSEMarketActivity | null>("nse_fii_dii_v2", DATA_TTL, async () => {
     try {
       const json = await nseFetch("https://www.nseindia.com/api/fiidiiTradeReact");
-      if (!json || !Array.isArray(json)) return null;
+      const rows: any[] = Array.isArray(json)
+        ? json
+        : Array.isArray(json?.data)
+          ? json.data
+          : Array.isArray(json?.FIIDII_DATA)
+            ? json.FIIDII_DATA
+            : [];
+      if (!rows.length) return null;
 
       let fii_buy = 0, fii_sell = 0, dii_buy = 0, dii_sell = 0;
-      for (const entry of json) {
-        const cat = (entry.category || "").toUpperCase();
-        const buy = parseFloat(String(entry.buyValue || 0).replace(/,/g, "")) || 0;
-        const sell = parseFloat(String(entry.sellValue || 0).replace(/,/g, "")) || 0;
+      const dates: string[] = [];
+      for (const entry of rows) {
+        const cat = String(entry.category || entry.CATEGORY || "").toUpperCase();
+        const buy = parseFloat(String(entry.buyValue || entry.BUY_VALUE || entry.buy_value || 0).replace(/,/g, "")) || 0;
+        const sell = parseFloat(String(entry.sellValue || entry.SELL_VALUE || entry.sell_value || 0).replace(/,/g, "")) || 0;
+        const date = entry.date || entry.DATE || entry.tradeDate || entry.tradingDate || entry.trade_date;
+        if (date) dates.push(String(date));
         if (cat.includes("FII") || cat.includes("FPI")) {
           fii_buy += buy;
           fii_sell += sell;
@@ -407,6 +467,7 @@ export async function fetchFIIDIIActivity(): Promise<NSEMarketActivity | null> {
       return {
         fii_buy, fii_sell, fii_net: fii_buy - fii_sell,
         dii_buy, dii_sell, dii_net: dii_buy - dii_sell,
+        as_of_date: dates[0] || getLastTradingDate(),
       };
     } catch {
       return null;

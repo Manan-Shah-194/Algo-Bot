@@ -5,6 +5,7 @@
   "description": "Stock Advisor — market data, portfolio tracking, and scenario analysis API.",
   "scripts": {
     "dev": "next dev",
+    "dev:next": "next dev",
     "dev:server": "tsx server.ts",
     "build": "next build",
     "start": "next start",

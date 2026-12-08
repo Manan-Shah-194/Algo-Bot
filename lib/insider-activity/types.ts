@@ -8,6 +8,46 @@ export interface ShareholdingEntry {
   quarter: string;
 }
 
+export interface QuarterlyShareholding {
+  quarter_end: string;
+  quarter_label: string;
+  filing_date: string | null;
+  submission_date: string | null;
+  source_url: string | null;
+  promoter_pct: number | null;
+  fii_pct: number | null;
+  dii_pct: number | null;
+  public_pct: number | null;
+  pledge_pct: number | null;
+}
+
+export interface QuarterlyCompanyActivity {
+  symbol: string;
+  quarters: QuarterlyShareholding[];
+  latest_quarter: string;
+  fii_change_qoq: number | null;
+  dii_change_qoq: number | null;
+  fii_change_period: number | null;
+  dii_change_period: number | null;
+  combined_change_qoq: number | null;
+  combined_change_period: number | null;
+  data_quality: "verified" | "partial" | "unavailable";
+}
+
+export interface QuarterlyInstitutionalActivityResponse {
+  as_of_date: string;
+  quarter_ends: string[];
+  companies: QuarterlyCompanyActivity[];
+  top_fii_increase: QuarterlyCompanyActivity[];
+  top_fii_decrease: QuarterlyCompanyActivity[];
+  top_dii_increase: QuarterlyCompanyActivity[];
+  top_dii_decrease: QuarterlyCompanyActivity[];
+  top_combined_increase: QuarterlyCompanyActivity[];
+  top_combined_decrease: QuarterlyCompanyActivity[];
+  top_combined_movement: QuarterlyCompanyActivity[];
+  coverage_note: string;
+}
+
 export interface InsiderTransaction {
   category: InsiderCategory;
   type: ActivityType;
@@ -42,6 +82,39 @@ export interface InsiderAnalysis {
   signals: InsiderSignal[];
   confidence_impact: string;
   ai_summary: string;
+  as_of_date: string;
+  data_source: string;
+  coverage_note: string;
+  quarterly_shareholding: QuarterlyShareholding[];
+}
+
+export interface InstitutionalMarketActivity {
+  as_of_date: string;
+  fii_buy: number;
+  fii_sell: number;
+  fii_net: number;
+  fii_net_pct: number;
+  dii_buy: number;
+  dii_sell: number;
+  dii_net: number;
+  dii_net_pct: number;
+  combined_net: number;
+}
+
+export interface InstitutionalCompanyActivity {
+  symbol: string;
+  reported_buy: number;
+  reported_sell: number;
+  reported_net: number;
+  fii_buy: number;
+  fii_sell: number;
+  fii_net: number;
+  dii_buy: number;
+  dii_sell: number;
+  dii_net: number;
+  total_value: number;
+  deal_count: number;
+  last_date: string;
 }
 
 export interface InsiderSignal {

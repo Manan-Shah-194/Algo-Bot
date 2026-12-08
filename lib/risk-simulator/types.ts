@@ -56,6 +56,8 @@ export interface DiversificationEffectiveness {
 }
 
 export interface SimulationResult {
+  data_quality: "portfolio_based";
+  assumptions: string[];
   scenario: ScenarioDefinition;
   parameter_values: Record<string, number>;
   portfolio_impact_pct: number;
