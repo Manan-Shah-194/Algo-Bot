@@ -1164,7 +1164,8 @@ export async function computeScoring(ticker: string): Promise<ScoringResult> {
   let sentimentResult: SentimentResult;
   try {
     sentimentResult = await scoreSentiment(tickerNews.slice(0, 20));
-  } catch {
+  } catch (err) {
+    console.warn(`[scoring] Sentiment scoring failed for ${ticker}:`, (err as Error).message);
     sentimentResult = {
       headlines: [],
       aggregate: { label: "neutral", avgScore: 50, positive: 0, negative: 0, neutral: 0 },

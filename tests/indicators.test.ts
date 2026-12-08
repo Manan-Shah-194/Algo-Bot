@@ -204,7 +204,7 @@ describe("computeAllIndicators", () => {
     expect(result!.sma20).not.toBeNull();
     expect(result!.sma50).not.toBeNull();
     expect(result!.sma200).not.toBeNull();
-    expect(result!.rsi).not.toBeNull();
+    expect(result!.rsi14).not.toBeNull();
   });
   it("returns null for insufficient bars", () => {
     expect(computeAllIndicators(makeBars([100, 110]))).toBeNull();

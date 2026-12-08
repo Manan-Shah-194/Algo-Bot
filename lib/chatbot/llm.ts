@@ -17,6 +17,7 @@ export interface LLMConfig {
   temperature?: number;
   max_tokens?: number;
   model?: string;
+  response_mime_type?: "application/json" | "text/plain";
 }
 
 export interface LLMProvider {
@@ -26,7 +27,10 @@ export interface LLMProvider {
 
 // ── Gemini Provider ────────────────────────────────────────────────────────────
 
-const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash";
+const GEMINI_DEFAULT_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+const GEMINI_MODEL_CANDIDATES = Array.from(
+  new Set([GEMINI_DEFAULT_MODEL, "gemini-3.5-flash-lite", "gemini-3.5-flash"])
+);
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
 function getGeminiKey(): string {
@@ -39,7 +43,7 @@ export const geminiProvider: LLMProvider = {
   name: "gemini",
 
   async generate(messages: LLMMessage[], config?: LLMConfig): Promise<LLMResponse> {
-    const model = config?.model ?? GEMINI_DEFAULT_MODEL;
+    const models = config?.model ? [config.model] : GEMINI_MODEL_CANDIDATES;
     const apiKey = getGeminiKey();
 
     const systemInstruction = messages
@@ -60,20 +64,28 @@ export const geminiProvider: LLMProvider = {
       generationConfig: {
         temperature: config?.temperature ?? 0.3,
         maxOutputTokens: config?.max_tokens ?? 4096,
+        ...(config?.response_mime_type ? { responseMimeType: config.response_mime_type } : {}),
       },
     };
 
-    const url = `${GEMINI_API_BASE}/${model}:generateContent?key=${apiKey}`;
+    let res: Response | null = null;
+    let lastErrText = "unknown error";
+    for (const model of models) {
+      const url = `${GEMINI_API_BASE}/${model}:generateContent?key=${apiKey}`;
+      res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) break;
+      lastErrText = await res.text().catch(() => "unknown error");
+      if (res.status !== 404) {
+        throw new Error(`Gemini API error (${res.status}): ${lastErrText}`);
+      }
+    }
 
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "unknown error");
-      throw new Error(`Gemini API error (${res.status}): ${errText}`);
+    if (!res || !res.ok) {
+      throw new Error(`Gemini API error (${res?.status ?? 404}): ${lastErrText}`);
     }
 
     const json = await res.json() as any;
@@ -102,7 +114,10 @@ export const geminiProvider: LLMProvider = {
 
 // Llama 4 Scout was deprecated by Groq on 2026-07-17. Keep this configurable
 // so a model rotation does not require another code change.
-const GROQ_DEFAULT_MODEL = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
+const GROQ_DEFAULT_MODEL = process.env.GROQ_MODEL || "llama-3.1-8b-instant";
+const GROQ_MODEL_CANDIDATES = Array.from(
+  new Set([GROQ_DEFAULT_MODEL, "llama-3.1-8b-instant", "openai/gpt-oss-120b"])
+);
 const GROQ_API_BASE = "https://api.groq.com/openai/v1/chat/completions";
 
 function getGroqKey(): string {
@@ -115,28 +130,37 @@ export const groqProvider: LLMProvider = {
   name: "groq",
 
   async generate(messages: LLMMessage[], config?: LLMConfig): Promise<LLMResponse> {
-    const model = config?.model ?? GROQ_DEFAULT_MODEL;
+    const models = config?.model ? [config.model] : GROQ_MODEL_CANDIDATES;
     const apiKey = getGroqKey();
 
-    const body = {
-      model,
-      messages: messages.map(m => ({ role: m.role, content: m.content })),
-      temperature: config?.temperature ?? 0.3,
-      max_tokens: config?.max_tokens ?? 4096,
-    };
+    let res: Response | null = null;
+    let lastErrText = "unknown error";
+    for (const model of models) {
+      const body = {
+        model,
+        messages: messages.map(m => ({ role: m.role, content: m.content })),
+        temperature: config?.temperature ?? 0.3,
+        max_tokens: config?.max_tokens ?? 4096,
+      };
 
-    const res = await fetch(GROQ_API_BASE, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(body),
-    });
+      res = await fetch(GROQ_API_BASE, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(body),
+      });
 
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "unknown error");
-      throw new Error(`Groq API error (${res.status}): ${errText}`);
+      if (res.ok) break;
+      lastErrText = await res.text().catch(() => "unknown error");
+      if (res.status !== 404) {
+        throw new Error(`Groq API error (${res.status}): ${lastErrText}`);
+      }
+    }
+
+    if (!res || !res.ok) {
+      throw new Error(`Groq API error (${res?.status ?? 404}): ${lastErrText}`);
     }
 
     const json = await res.json() as any;

@@ -1,5 +1,6 @@
 import { all, run, one } from "@/lib/db";
 import { ensureTables } from "@/lib/schema";
+import { generateResponse } from "@/lib/chatbot/llm";
 import { getTradeHistory } from "./behavior-tracker";
 import type { TradeRecord } from "./behavior-tracker";
 
@@ -40,33 +41,15 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-async function callGemini(prompt: string): Promise<string> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error("GEMINI_API_KEY not set");
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${apiKey}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          maxOutputTokens: 2048,
-          responseMimeType: "application/json",
-        },
-      }),
-    }
+async function callLLMJson(prompt: string): Promise<string> {
+  const res = await generateResponse(
+    [{ role: "user", content: prompt }],
+    { temperature: 0.2, max_tokens: 2048, response_mime_type: "application/json" }
   );
-
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`Gemini API ${res.status}: ${err.slice(0, 200)}`);
-  }
-
-  const data = await res.json();
-  return data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+  return (res.content || "{}")
+    .replace(/^[\s\S]*?```(?:json)?\s*/i, "")
+    .replace(/\s*```[\s\S]*$/, "")
+    .trim() || "{}";
 }
 
 // ── 1. Analyze Diary Entry ──────────────────────────────────────────────────
@@ -101,7 +84,7 @@ export async function analyzeDiaryEntry(
 
   try {
     const prompt = DIARY_PROMPT.replace("{TEXT}", entryText.slice(0, 2000));
-    const raw = await callGemini(prompt);
+    const raw = await callLLMJson(prompt);
     const parsed = JSON.parse(raw);
 
     sentiment = ["bullish", "neutral", "bearish"].includes(parsed.sentiment)
