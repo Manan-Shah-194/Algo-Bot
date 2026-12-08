@@ -213,12 +213,14 @@ export async function fetchGeneralMarketNews(): Promise<NewsItem[]> {
 }
 
 export async function fetchTickerNews(ticker: string): Promise<NewsItem[]> {
-  return cached(`news:ticker:${ticker.toUpperCase()}`, 10 * 60 * 1000, async () => {
+  return cached(`news:ticker:v2:${ticker.toUpperCase()}`, 10 * 60 * 1000, async () => {
+    let companyName = "";
     let query = `${ticker} stock NSE`;
     try {
       const { getProvider } = await import("./data-providers");
       const match = (await getProvider().searchSymbols(ticker))[0];
       if (match && match.name && match.name.toUpperCase() !== ticker.toUpperCase()) {
+        companyName = match.name;
         query = `"${match.name}" OR ${ticker} stock`;
       }
     } catch { /* fall back to plain ticker query */ }
@@ -234,9 +236,20 @@ export async function fetchTickerNews(ticker: string): Promise<NewsItem[]> {
       fetchScoutQuestTicker(ticker),
     ]);
 
+    const tickerLower = ticker.toLowerCase();
+    const companyShort = companyName.toLowerCase().split(/\s+/).filter(w => w.length > 3)[0] || "";
+    const matchesTicker = (title: string) => {
+      const t = title.toLowerCase();
+      return t.includes(tickerLower) || (companyShort ? t.includes(companyShort) : false);
+    };
+
     const all: NewsItem[] = [];
-    for (const r of [google, mc, et, bse, scoutquest]) {
-      if (r.status === "fulfilled") all.push(...r.value);
+    for (const [idx, r] of [google, mc, et, bse, scoutquest].entries()) {
+      if (r.status === "fulfilled") {
+        // ET Stocks feed (idx === 2) is market-wide; filter it to headlines mentioning this stock.
+        const items = idx === 2 ? r.value.filter(item => matchesTicker(item.title)) : r.value;
+        all.push(...items);
+      }
     }
 
     return sortByDate(dedupeByTitle(all));

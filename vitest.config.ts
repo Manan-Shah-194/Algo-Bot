@@ -18,6 +18,7 @@ export default defineConfig({
       "tests/fundamentals.test.ts",
       "tests/phase23-streaming.test.ts",
       "tests/sentiment.test.ts",
+      "tests/next-day-picks.test.ts",
     ],
   },
   resolve: {

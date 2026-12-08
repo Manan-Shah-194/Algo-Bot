@@ -21,6 +21,10 @@ interface TomorrowPick {
   reasoning: string;
   expectedMove: string;
   confidence: number;
+  entryPrice?: number;
+  stopLossPrice?: number;
+  targetPrice?: number;
+  newsLabel?: string;
 }
 
 interface Prediction {
@@ -351,16 +355,26 @@ function PredictionView({ prediction, indexName }: { prediction: Prediction; ind
 
       {/* Stock Picks */}
       <div className="bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 p-4">
-        <h3 className="text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wide mb-4">Stock Picks for Tomorrow</h3>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wide">Stock Picks for Tomorrow</h3>
+          <Link href="/next-day-picks" className="text-xs text-accent-500 hover:text-accent-400 font-medium">
+            Open full Next-Day Picks &amp; Accuracy Ledger →
+          </Link>
+        </div>
         <div className="space-y-3">
           {prediction.picks.map((pick, i) => (
             <div key={i} className="p-4 rounded-xl bg-slate-50 dark:bg-navy-800 border border-slate-200 dark:border-navy-700">
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
                 <div className="flex items-center gap-3">
                   <Link href={`/stock/${encodeURIComponent(pick.symbol)}`} className="font-bold text-navy-950 dark:text-slate-100 hover:text-accent-500 transition-colors">
                     {pick.symbol}
                   </Link>
                   <span className="text-xs text-slate-400 dark:text-slate-500">{pick.name}</span>
+                  {pick.newsLabel && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-200/60 dark:bg-navy-700 text-slate-600 dark:text-slate-300 capitalize">
+                      News: {pick.newsLabel}
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <span className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${actionColor(pick.action)}`}>
@@ -372,8 +386,11 @@ function PredictionView({ prediction, indexName }: { prediction: Prediction; ind
                 </div>
               </div>
               <p className="text-sm text-slate-600 dark:text-slate-300 mb-2">{pick.reasoning}</p>
-              <div className="text-xs text-slate-400 dark:text-slate-500">
-                Expected move: <span className="font-semibold text-navy-950 dark:text-slate-200">{pick.expectedMove}</span>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400 dark:text-slate-500">
+                <span>Expected move: <span className="font-semibold text-navy-950 dark:text-slate-200">{pick.expectedMove}</span></span>
+                {pick.entryPrice != null && <span>Entry: <span className="font-semibold text-navy-950 dark:text-slate-200">₹{pick.entryPrice}</span></span>}
+                {pick.stopLossPrice != null && <span>SL: <span className="font-semibold text-red-400">₹{pick.stopLossPrice}</span></span>}
+                {pick.targetPrice != null && <span>Target: <span className="font-semibold text-emerald-400">₹{pick.targetPrice}</span></span>}
               </div>
             </div>
           ))}

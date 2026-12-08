@@ -388,10 +388,8 @@ function detectWedges(candles: Candle[]): DetectedPattern[] {
 
 // ── Main Export Functions ────────────────────────────────────────────────────
 
-export async function detectPatterns(ticker: string): Promise<DetectedPattern[]> {
-  await ensureTables();
-  const provider = getProvider();
-  const candles = await provider.getOHLC(ticker, "6mo");
+/** Pure pattern detection from pre-fetched OHLC candles (no database side effects). */
+export function detectPatternsFromCandles(ticker: string, candles: Candle[]): DetectedPattern[] {
   if (candles.length < 30) return [];
 
   const allPatterns: DetectedPattern[] = [
@@ -403,8 +401,9 @@ export async function detectPatterns(ticker: string): Promise<DetectedPattern[]>
     ...detectWedges(candles),
   ];
 
+  const normalized = ticker.trim().toUpperCase();
   for (const p of allPatterns) {
-    p.ticker = ticker.toUpperCase();
+    p.ticker = normalized;
   }
 
   // Deduplicate: keep highest confidence per pattern type
@@ -416,7 +415,15 @@ export async function detectPatterns(ticker: string): Promise<DetectedPattern[]>
     }
   }
 
-  const results = [...best.values()].sort((a, b) => b.confidence - a.confidence);
+  return [...best.values()].sort((a, b) => b.confidence - a.confidence);
+}
+
+export async function detectPatterns(ticker: string): Promise<DetectedPattern[]> {
+  await ensureTables();
+  const provider = getProvider();
+  const candles = await provider.getOHLC(ticker, "6mo");
+  const results = detectPatternsFromCandles(ticker, candles);
+  if (results.length === 0) return [];
 
   // Persist
   for (const p of results) {

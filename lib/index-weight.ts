@@ -1,5 +1,10 @@
-import { cached } from "./cache";
-import { geminiProvider } from "./chatbot/llm";
+import { cached, getCached } from "./cache";
+import {
+  generateAINextDayPicks,
+  getLastTradingDate,
+  getTargetDate,
+  type AINextDayReport,
+} from "./next-day-picks";
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -35,6 +40,10 @@ export interface TomorrowPick {
   reasoning: string;
   expectedMove: string;
   confidence: number;
+  entryPrice?: number;
+  stopLossPrice?: number;
+  targetPrice?: number;
+  newsLabel?: string;
 }
 
 export interface TomorrowPrediction {
@@ -268,84 +277,86 @@ function applyKnownWeights(constituents: IndexConstituent[], index: string) {
 }
 
 export async function getTomorrowPrediction(indexData: IndexWeightData): Promise<TomorrowPrediction> {
-  const top20 = indexData.constituents.slice(0, 20);
-  const gainers = [...indexData.constituents].sort((a, b) => b.change_pct - a.change_pct).slice(0, 5);
-  const losers = [...indexData.constituents].sort((a, b) => a.change_pct - b.change_pct).slice(0, 5);
+  const dataDate = getLastTradingDate();
+  const targetDate = getTargetDate();
 
-  const sectorPerf: Record<string, { totalWeight: number; avgChange: number; count: number }> = {};
-  for (const c of indexData.constituents) {
-    if (!sectorPerf[c.sector]) sectorPerf[c.sector] = { totalWeight: 0, avgChange: 0, count: 0 };
-    sectorPerf[c.sector].totalWeight += c.weight;
-    sectorPerf[c.sector].avgChange += c.change_pct;
-    sectorPerf[c.sector].count++;
+  // Reuse the latest cached all_nse report if the user just ran a deep scan, else generate/load the unified report
+  const cachedAllNse = getCached<AINextDayReport>(`ai_next_day_picks:v6:all_nse:${dataDate}:${targetDate}`);
+  const report = cachedAllNse ?? (await generateAINextDayPicks("liquid"));
+
+  const nameMap = new Map(indexData.constituents.map(c => [c.symbol.toUpperCase(), c.name]));
+  const confScore = (conv: string) => (conv === "high" ? 82 : conv === "medium" ? 65 : 48);
+
+  const picks: TomorrowPick[] = [
+    ...report.top_bullish.map((p): TomorrowPick => ({
+      symbol: p.symbol,
+      name: nameMap.get(p.symbol) || p.symbol,
+      action: "BUY",
+      reasoning: p.reasoning,
+      expectedMove: `${p.expected_move_pct.low >= 0 ? "+" : ""}${p.expected_move_pct.low}% to ${p.expected_move_pct.high >= 0 ? "+" : ""}${p.expected_move_pct.high}%`,
+      confidence: confScore(p.conviction),
+      entryPrice: p.entry_price,
+      stopLossPrice: p.stop_loss_price,
+      targetPrice: p.target_price,
+      newsLabel: p.news_sentiment && p.news_sentiment.count > 0 ? p.news_sentiment.label : undefined,
+    })),
+    ...report.top_bearish.map((p): TomorrowPick => ({
+      symbol: p.symbol,
+      name: nameMap.get(p.symbol) || p.symbol,
+      action: "AVOID",
+      reasoning: p.reasoning,
+      expectedMove: `${p.expected_move_pct.low}% to ${p.expected_move_pct.high}%`,
+      confidence: confScore(p.conviction),
+      entryPrice: p.entry_price,
+      stopLossPrice: p.stop_loss_price,
+      targetPrice: p.target_price,
+      newsLabel: p.news_sentiment && p.news_sentiment.count > 0 ? p.news_sentiment.label : undefined,
+    })),
+  ];
+
+  const regime = report.market_regime?.regime ?? "";
+  let niftyDirection: TomorrowPrediction["niftyDirection"] = "SIDEWAYS";
+  if (regime.includes("BULL") || (report.market_breadth.advances > report.market_breadth.declines * 1.25 && indexData.indexChangePct > 0.2)) {
+    niftyDirection = "BULLISH";
+  } else if (regime.includes("BEAR") || (report.market_breadth.declines > report.market_breadth.advances * 1.25 && indexData.indexChangePct < -0.2)) {
+    niftyDirection = "BEARISH";
   }
-  for (const s of Object.values(sectorPerf)) {
-    s.avgChange = s.count > 0 ? s.avgChange / s.count : 0;
-  }
 
-  const prompt = `You are an expert Indian stock market analyst. Based on today's ${indexData.index} data, predict tomorrow's market direction and give actionable stock picks.
+  const bandPct = report.market_regime?.volatility_state === "high" ? 0.011 : 0.0075;
+  const lowRange = Math.round(indexData.indexValue * (1 - bandPct));
+  const highRange = Math.round(indexData.indexValue * (1 + bandPct));
+  const expectedRange = indexData.indexValue > 0
+    ? `${lowRange.toLocaleString("en-IN")} – ${highRange.toLocaleString("en-IN")}`
+    : "N/A";
 
-TODAY'S DATA:
-- ${indexData.index}: ${indexData.indexValue.toFixed(2)} (${indexData.indexChangePct >= 0 ? "+" : ""}${indexData.indexChangePct.toFixed(2)}%)
-- Top 5 stocks control ${indexData.top5Weight.toFixed(1)}% of index weight
-- Top 10 stocks control ${indexData.top10Weight.toFixed(1)}% of index weight
+  const topMovers = [...indexData.constituents]
+    .sort((a, b) => Math.abs(b.contribution_pts) - Math.abs(a.contribution_pts))
+    .slice(0, 3)
+    .map(c => `${c.symbol} (${c.change_pct >= 0 ? "+" : ""}${c.change_pct.toFixed(2)}%, ${c.weight.toFixed(1)}% weight)`);
 
-TOP 20 BY WEIGHT:
-${top20.map(c => `${c.symbol} (${c.weight.toFixed(1)}%): ₹${c.ltp.toFixed(2)} ${c.change_pct >= 0 ? "+" : ""}${c.change_pct.toFixed(2)}% | ${c.sector}`).join("\n")}
+  const topBullSector = report.top_sectors?.find(s => s.direction === "bullish");
+  const keyDrivers = [
+    ...(report.market_regime ? [`NIFTY Regime: ${report.market_regime.regime.replaceAll("_", " ")} (${report.market_regime.confidence}% conf)`] : []),
+    ...(topBullSector ? [`Top rising sector for tomorrow: ${topBullSector.sector} (${topBullSector.advancing}/${topBullSector.stock_count} advancing, avg ${topBullSector.avg_change_pct >= 0 ? "+" : ""}${topBullSector.avg_change_pct}%)`] : []),
+    report.fii_dii_summary !== "Not available" && report.fii_dii_summary !== "FII/DII data not available."
+      ? report.fii_dii_summary
+      : `Market Breadth: ${report.market_breadth.advances} advances vs ${report.market_breadth.declines} declines`,
+    topMovers.length ? `Top ${indexData.index} drivers: ${topMovers.join(", ")}` : `${indexData.index} closed ${indexData.indexChangePct >= 0 ? "+" : ""}${indexData.indexChangePct.toFixed(2)}%`,
+  ];
 
-TODAY'S TOP GAINERS:
-${gainers.map(c => `${c.symbol}: ${c.change_pct >= 0 ? "+" : ""}${c.change_pct.toFixed(2)}% (weight: ${c.weight.toFixed(1)}%)`).join("\n")}
+  const risks = [
+    ...(report.market_regime?.volatility_state === "high" ? ["Elevated index volatility — keep strict stop-losses"] : []),
+    `Overnight global cues or gap openings (>1%) can invalidate intraday R:R`,
+    ...(report.top_bearish.length > 0 ? [`${report.top_bearish.length} bearish breakdown candidates flagged across NSE`] : ["Mixed breadth — avoid chasing extended moves at market open"]),
+  ];
 
-TODAY'S TOP LOSERS:
-${losers.map(c => `${c.symbol}: ${c.change_pct.toFixed(2)}% (weight: ${c.weight.toFixed(1)}%)`).join("\n")}
-
-SECTOR BREAKDOWN:
-${Object.entries(sectorPerf).sort((a, b) => b[1].totalWeight - a[1].totalWeight).map(([s, d]) => `${s}: ${d.totalWeight.toFixed(1)}% weight, avg change ${d.avgChange >= 0 ? "+" : ""}${d.avgChange.toFixed(2)}%`).join("\n")}
-
-Respond in STRICT JSON format (no markdown, no backticks):
-{
-  "marketOutlook": "2-3 sentence overview of tomorrow's expected market behaviour",
-  "niftyDirection": "BULLISH" | "BEARISH" | "SIDEWAYS",
-  "expectedRange": "e.g. 24,200 - 24,450",
-  "picks": [
-    {
-      "symbol": "TICKER",
-      "name": "Company Name",
-      "action": "BUY" | "WATCH" | "AVOID",
-      "reasoning": "1-2 sentence reason based on today's data and weight dynamics",
-      "expectedMove": "e.g. +1.5% to +2.5%",
-      "confidence": 75
-    }
-  ],
-  "keyDrivers": ["driver1", "driver2", "driver3"],
-  "risks": ["risk1", "risk2"]
-}
-
-Give 5-7 picks. Focus on:
-1. Heavy-weight stocks that moved significantly today (momentum continuation or mean reversion)
-2. Sector rotation signals — which sectors are gaining weight/momentum
-3. Stocks where today's move contradicts their weight importance (opportunity)
-Be specific with price expectations and reasoning. This is for educational/informational purposes only.`;
-
-  const response = await geminiProvider.generate(
-    [{ role: "user", content: prompt }],
-    { temperature: 0.4, max_tokens: 3000 }
-  );
-
-  try {
-    const cleaned = response.content.replace(/```json\s*/g, "").replace(/```\s*/g, "").trim();
-    const parsed = JSON.parse(cleaned) as TomorrowPrediction;
-    parsed.generatedAt = new Date().toISOString();
-    return parsed;
-  } catch {
-    return {
-      marketOutlook: "Unable to generate prediction. Please try again.",
-      niftyDirection: "SIDEWAYS",
-      expectedRange: "N/A",
-      picks: [],
-      keyDrivers: [],
-      risks: [],
-      generatedAt: new Date().toISOString(),
-    };
-  }
+  return {
+    marketOutlook: report.market_outlook,
+    niftyDirection,
+    expectedRange,
+    picks,
+    keyDrivers,
+    risks,
+    generatedAt: report.scan_time || new Date().toISOString(),
+  };
 }

@@ -409,6 +409,32 @@ export function ensureTables(): Promise<void> {
           last_updated TEXT DEFAULT CURRENT_TIMESTAMP
         )`,
       },
+      {
+        sql: `CREATE TABLE IF NOT EXISTS next_day_predictions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          target_date TEXT NOT NULL,
+          data_from_date TEXT NOT NULL,
+          symbol TEXT NOT NULL,
+          direction TEXT NOT NULL CHECK(direction IN ('bullish', 'bearish')),
+          conviction TEXT NOT NULL DEFAULT 'medium',
+          entry_price REAL NOT NULL,
+          stop_loss_pct REAL NOT NULL,
+          target_pct REAL NOT NULL,
+          expected_mid_pct REAL NOT NULL DEFAULT 0,
+          confidence REAL NOT NULL DEFAULT 0,
+          model_source TEXT NOT NULL DEFAULT 'deterministic',
+          factors_json TEXT NOT NULL DEFAULT '{}',
+          status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'target_hit', 'sl_hit', 'win', 'loss', 'flat', 'ungraded')),
+          actual_open REAL,
+          actual_high REAL,
+          actual_low REAL,
+          actual_close REAL,
+          actual_return_pct REAL,
+          graded_at TEXT,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(target_date, symbol, direction)
+        )`,
+      },
     ]).then(() => migrateUserIds()).then(() => assignOrphanedData()).then(() => undefined);
     ensured.catch(() => { ensured = null; });
   }

@@ -1,11 +1,12 @@
 import { cached } from "../cache";
 
 const NSE_HEADERS = {
-  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-  Accept: "*/*",
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  Accept: "application/json, text/plain, */*",
   "Accept-Language": "en-US,en;q=0.9",
-  "Accept-Encoding": "gzip, deflate, br",
-  Connection: "keep-alive",
+  "Sec-Fetch-Dest": "empty",
+  "Sec-Fetch-Mode": "cors",
+  "Sec-Fetch-Site": "same-origin",
 };
 
 const DATA_TTL = 15 * 60 * 1000; // 15 min cache
@@ -19,67 +20,65 @@ const NSE_HOLIDAYS_2026 = new Set([
   "2026-12-25",
 ]);
 
-export function isTradingDay(date: Date): boolean {
-  const day = date.getDay();
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+function toISTDate(date: Date = new Date()): Date {
+  return new Date(date.getTime() + IST_OFFSET_MS);
+}
+
+export function isTradingDateISO(iso: string): boolean {
+  const day = new Date(`${iso}T00:00:00Z`).getUTCDay();
   if (day === 0 || day === 6) return false;
-  const iso = date.toISOString().split("T")[0];
-  return !NSE_HOLIDAYS_2026.has(iso!);
+  return !NSE_HOLIDAYS_2026.has(iso);
+}
+
+export function isTradingDay(date: Date): boolean {
+  return isTradingDateISO(toISTDate(date).toISOString().slice(0, 10));
+}
+
+function addDaysISO(iso: string, delta: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + delta);
+  return d.toISOString().slice(0, 10);
 }
 
 export function getLastTradingDate(fromDate?: Date): string {
-  const d = fromDate ? new Date(fromDate) : new Date();
-  // Convert to IST
-  const istOffset = 5.5 * 60 * 60 * 1000;
-  const ist = new Date(d.getTime() + istOffset - d.getTimezoneOffset() * 60000);
+  const ist = toISTDate(fromDate ? new Date(fromDate) : new Date());
+  const hours = ist.getUTCHours();
+  const mins = ist.getUTCMinutes();
+  let iso = ist.toISOString().slice(0, 10);
 
-  // If before 9:15 AM IST, use previous day as starting point
-  const hours = ist.getHours();
-  const mins = ist.getMinutes();
+  // Before 9:15 AM IST, latest completed/active market session is the previous day
   if (hours < 9 || (hours === 9 && mins < 15)) {
-    ist.setDate(ist.getDate() - 1);
+    iso = addDaysISO(iso, -1);
   }
 
-  // Walk backwards to find a trading day
   for (let i = 0; i < 10; i++) {
-    if (isTradingDay(ist)) {
-      return ist.toISOString().split("T")[0]!;
-    }
-    ist.setDate(ist.getDate() - 1);
+    if (isTradingDateISO(iso)) return iso;
+    iso = addDaysISO(iso, -1);
   }
-  return ist.toISOString().split("T")[0]!;
+  return iso;
 }
 
-export function getTargetDate(): string {
-  const now = new Date();
-  const istOffset = 5.5 * 60 * 60 * 1000;
-  const ist = new Date(now.getTime() + istOffset - now.getTimezoneOffset() * 60000);
-  const hours = ist.getHours();
-  const mins = ist.getMinutes();
+export function getTargetDate(fromDate?: Date): string {
+  const ist = toISTDate(fromDate ? new Date(fromDate) : new Date());
+  const hours = ist.getUTCHours();
+  const mins = ist.getUTCMinutes();
+  let iso = ist.toISOString().slice(0, 10);
 
-  // After 4 PM IST (market close at 3:30, buffer till 4), target is next trading day
-  const afterClose = hours > 16 || (hours === 16 && mins >= 0);
-  const todayTrading = isTradingDay(ist);
+  // After NSE market close (15:35 IST buffer), target is the next trading day
+  const afterClose = hours > 15 || (hours === 15 && mins >= 35);
+  const todayTrading = isTradingDateISO(iso);
 
-  if (afterClose && todayTrading) {
-    // Find next trading day
-    const next = new Date(ist);
+  if ((afterClose && todayTrading) || !todayTrading) {
     for (let i = 1; i <= 10; i++) {
-      next.setDate(ist.getDate() + i);
-      if (isTradingDay(next)) return next.toISOString().split("T")[0]!;
+      const next = addDaysISO(iso, i);
+      if (isTradingDateISO(next)) return next;
     }
   }
 
-  if (!todayTrading) {
-    // Weekend/holiday — find next trading day
-    const next = new Date(ist);
-    for (let i = 1; i <= 10; i++) {
-      next.setDate(ist.getDate() + i);
-      if (isTradingDay(next)) return next.toISOString().split("T")[0]!;
-    }
-  }
-
-  // During market hours — target is today (picks generated from yesterday's close)
-  return ist.toISOString().split("T")[0]!;
+  // During trading hours (or pre-market on a trading day) — target is today's session
+  return iso;
 }
 
 export interface NSEBhavEntry {
@@ -134,62 +133,81 @@ export interface NSEMarketActivity {
 
 let _nseCookies: string = "";
 let _nseCookieTime: number = 0;
+let _cookiePromise: Promise<string> | null = null;
+let _nseBlockedUntil: number = 0;
 const COOKIE_TTL = 2 * 60 * 1000;
+const NSE_BLOCK_COOLDOWN_MS = 5 * 60 * 1000;
+
+export function isNSECircuitOpen(): boolean {
+  return Date.now() < _nseBlockedUntil;
+}
 
 async function getNSECookies(force = false): Promise<string> {
   const now = Date.now();
   if (!force && _nseCookies && now - _nseCookieTime < COOKIE_TTL) return _nseCookies;
+  if (_cookiePromise) return _cookiePromise;
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-    const sessionRes = await fetch("https://www.nseindia.com", {
-      headers: {
-        ...NSE_HEADERS,
-        "Cache-Control": "no-cache",
-      },
-      redirect: "follow",
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+  _cookiePromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const sessionRes = await fetch("https://www.nseindia.com", {
+        headers: {
+          ...NSE_HEADERS,
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Sec-Fetch-Dest": "document",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Site": "none",
+          "Cache-Control": "no-cache",
+        },
+        redirect: "follow",
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
 
-    // Extract all set-cookie headers
-    const allCookies: string[] = [];
-    sessionRes.headers.forEach((value, key) => {
-      if (key.toLowerCase() === "set-cookie") {
-        const cookiePart = value.split(";")[0];
-        if (cookiePart) allCookies.push(cookiePart);
+      const allCookies: string[] = [];
+      sessionRes.headers.forEach((value, key) => {
+        if (key.toLowerCase() === "set-cookie") {
+          const cookiePart = value.split(";")[0];
+          if (cookiePart) allCookies.push(cookiePart);
+        }
+      });
+
+      if (typeof (sessionRes.headers as any).getSetCookie === "function") {
+        for (const c of (sessionRes.headers as any).getSetCookie()) {
+          const cookiePart = c.split(";")[0];
+          if (cookiePart && !allCookies.includes(cookiePart)) allCookies.push(cookiePart);
+        }
       }
-    });
 
-    // Also try getSetCookie if available
-    if (typeof (sessionRes.headers as any).getSetCookie === "function") {
-      for (const c of (sessionRes.headers as any).getSetCookie()) {
-        const cookiePart = c.split(";")[0];
-        if (cookiePart && !allCookies.includes(cookiePart)) allCookies.push(cookiePart);
-      }
+      _nseCookies = allCookies.join("; ");
+      _nseCookieTime = Date.now();
+      return _nseCookies;
+    } catch (e: any) {
+      console.warn("Failed to get NSE cookies:", e.message);
+      return _nseCookies;
+    } finally {
+      _cookiePromise = null;
     }
+  })();
 
-    _nseCookies = allCookies.join("; ");
-    _nseCookieTime = now;
-    console.log(`NSE session cookies obtained: ${allCookies.length} cookies`);
-    return _nseCookies;
-  } catch (e: any) {
-    console.warn("Failed to get NSE cookies:", e.message);
-    return _nseCookies; // return stale if available
-  }
+  return _cookiePromise;
 }
 
-export async function nseFetch(url: string, retries = 3): Promise<any> {
+export async function nseFetch(url: string, retries = 1): Promise<any> {
+  if (Date.now() < _nseBlockedUntil) {
+    throw new Error("NSE temporarily bypassed after recent timeout/block");
+  }
+
   let lastErr: Error | null = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       if (attempt > 0) {
-        await new Promise(r => setTimeout(r, 800 * attempt));
+        await new Promise(r => setTimeout(r, 600 * attempt));
       }
       const cookies = await getNSECookies(attempt > 0);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15000);
+      const timer = setTimeout(() => controller.abort(), 7000);
       const res = await fetch(url, {
         headers: {
           ...NSE_HEADERS,
@@ -212,10 +230,14 @@ export async function nseFetch(url: string, retries = 3): Promise<any> {
       throw new Error("NSE returned invalid JSON");
     } catch (e: any) {
       lastErr = e;
-      console.warn(`NSE fetch attempt ${attempt + 1}/${retries + 1} failed for ${url}:`, e.message);
+      if (e?.name === "AbortError" || /abort|timed out|403|401/i.test(String(e?.message || ""))) {
+        if (attempt === retries) {
+          _nseBlockedUntil = Date.now() + NSE_BLOCK_COOLDOWN_MS;
+        }
+      }
     }
   }
-  throw lastErr || new Error(`NSE fetch failed after ${retries + 1} attempts: ${url}`);
+  throw lastErr || new Error(`NSE fetch failed: ${url}`);
 }
 
 /** Fetch an NSE endpoint/archive that returns XML or another text payload. */
@@ -296,62 +318,210 @@ function mapToEntry(d: any): NSEBhavEntry | null {
   };
 }
 
+/** Parse NSE sec_bhavdata_full_DDMMYYYY.csv into bhavcopy + delivery entries. */
+export function parseSecBhavdataCsv(csvText: string): {
+  bhav: NSEBhavEntry[];
+  delivery: NSEDeliveryEntry[];
+} {
+  const lines = csvText.split(/\r?\n/).filter(l => l.trim().length > 0);
+  if (lines.length < 2) return { bhav: [], delivery: [] };
+
+  const headers = lines[0]!.split(",").map(h => h.trim().toUpperCase());
+  const idx = (name: string) => headers.indexOf(name);
+  const iSym = idx("SYMBOL");
+  const iSer = idx("SERIES");
+  const iPrev = idx("PREV_CLOSE");
+  const iOpen = idx("OPEN_PRICE");
+  const iHigh = idx("HIGH_PRICE");
+  const iLow = idx("LOW_PRICE");
+  const iClose = idx("CLOSE_PRICE");
+  const iVol = idx("TTL_TRD_QNTY");
+  const iTurn = idx("TURNOVER_LACS");
+  const iTrades = idx("NO_OF_TRADES");
+  const iDelivQty = idx("DELIV_QTY");
+  const iDelivPer = idx("DELIV_PER");
+
+  if (iSym < 0 || iClose < 0) return { bhav: [], delivery: [] };
+
+  const bhav: NSEBhavEntry[] = [];
+  const delivery: NSEDeliveryEntry[] = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const cols = lines[i]!.split(",").map(c => c.trim());
+    const symbol = (cols[iSym] || "").toUpperCase();
+    const series = (iSer >= 0 ? cols[iSer] : "EQ")!.toUpperCase();
+    if (!isEligibleSymbol(symbol, series)) continue;
+
+    const close = parseFloat(cols[iClose] || "0");
+    const prevClose = parseFloat((iPrev >= 0 ? cols[iPrev] : "0") || "0");
+    if (!Number.isFinite(close) || close <= 0) continue;
+
+    const open = parseFloat((iOpen >= 0 ? cols[iOpen] : "") || "") || close;
+    const high = parseFloat((iHigh >= 0 ? cols[iHigh] : "") || "") || close;
+    const low = parseFloat((iLow >= 0 ? cols[iLow] : "") || "") || close;
+    const volume = parseInt((iVol >= 0 ? cols[iVol] : "0") || "0", 10) || 0;
+    const value = parseFloat((iTurn >= 0 ? cols[iTurn] : "0") || "0") || 0;
+    const totalTrades = parseInt((iTrades >= 0 ? cols[iTrades] : "0") || "0", 10) || 0;
+    const change = prevClose > 0 ? close - prevClose : 0;
+    const changePct = prevClose > 0 ? (change / prevClose) * 100 : 0;
+
+    bhav.push({
+      symbol,
+      series,
+      open,
+      high,
+      low,
+      close,
+      prevClose: prevClose || close,
+      change,
+      changePct,
+      volume,
+      value,
+      totalTrades,
+    });
+
+    const delivPct = parseFloat((iDelivPer >= 0 ? cols[iDelivPer] : "") || "");
+    const delivQty = parseInt((iDelivQty >= 0 ? cols[iDelivQty] : "0") || "0", 10) || 0;
+    if (Number.isFinite(delivPct) && delivPct > 0) {
+      delivery.push({
+        symbol,
+        deliveryQty: delivQty,
+        deliveryPct: delivPct,
+        tradedQty: volume,
+      });
+    }
+  }
+
+  return { bhav, delivery };
+}
+
+async function fetchArchiveBhavdata(dateIso: string): Promise<{
+  bhav: NSEBhavEntry[];
+  delivery: NSEDeliveryEntry[];
+} | null> {
+  return cached(`nse_archive_bhav:${dateIso}`, DATA_TTL, async () => {
+    const [yyyy, mm, dd] = dateIso.split("-");
+    if (!yyyy || !mm || !dd) return null;
+    const url = `https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_${dd}${mm}${yyyy}.csv`;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const res = await fetch(url, {
+        headers: {
+          "User-Agent": NSE_HEADERS["User-Agent"],
+          Accept: "text/csv,text/plain,*/*",
+          Referer: "https://www.nseindia.com/",
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return null;
+      const text = await res.text();
+      const parsed = parseSecBhavdataCsv(text);
+      return parsed.bhav.length > 0 ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+}
+
+/** Fetch full NSE equity symbol list from NSE's official static EQUITY_L.csv archive. */
+export async function fetchAllNSEEquityList(): Promise<string[]> {
+  return cached<string[]>("nse_equity_l_csv", 24 * 60 * 60 * 1000, async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const res = await fetch("https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv", {
+        headers: {
+          "User-Agent": NSE_HEADERS["User-Agent"],
+          Accept: "text/csv,text/plain,*/*",
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+      const text = await res.text();
+      const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+      if (lines.length < 2) return [];
+      const headers = lines[0]!.split(",").map(h => h.trim().toUpperCase());
+      const symIdx = headers.indexOf("SYMBOL");
+      const serIdx = headers.indexOf("SERIES");
+      if (symIdx < 0) return [];
+      const symbols: string[] = [];
+      for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i]!.split(",").map(c => c.trim());
+        const sym = (cols[symIdx] || "").toUpperCase();
+        const ser = (serIdx >= 0 ? cols[serIdx] : "EQ")!.toUpperCase();
+        if (isEligibleSymbol(sym, ser)) symbols.push(sym);
+      }
+      return Array.from(new Set(symbols));
+    } catch {
+      return [];
+    }
+  });
+}
+
 /**
  * Fetch equity bhavcopy — OHLCV for all stocks today.
- * Uses multiple NSE endpoints with fallback chain.
+ * Tries NSE's official daily bhavdata CSV archive first, then NSE live endpoints.
  */
 export async function fetchBhavcopy(): Promise<NSEBhavEntry[]> {
-  return cached<NSEBhavEntry[]>("nse_bhavcopy_v2", DATA_TTL, async () => {
-    const seen = new Set<string>();
-    const entries: NSEBhavEntry[] = [];
+  const dateIso = getLastTradingDate();
+  return cached<NSEBhavEntry[]>(`nse_bhavcopy_v4:${dateIso}`, DATA_TTL, async () => {
+    // Strategy 0: Official NSE EOD full bhavdata CSV archive (includes all EQ stocks + delivery %)
+    const archive = await fetchArchiveBhavdata(dateIso);
+    if (archive && archive.bhav.length > 0) {
+      console.log(`Bhavcopy: fetched ${archive.bhav.length} stocks from NSE archive CSV (${dateIso})`);
+      return archive.bhav;
+    }
 
-    function addEntries(data: any[]) {
+    const bySymbol = new Map<string, NSEBhavEntry>();
+
+    function addEntries(data: any[], overwrite = false) {
       for (const d of data) {
         const entry = mapToEntry(d);
-        if (entry && !seen.has(entry.symbol)) {
-          seen.add(entry.symbol);
-          entries.push(entry);
+        if (entry && (overwrite || !bySymbol.has(entry.symbol))) {
+          bySymbol.set(entry.symbol, entry);
         }
       }
     }
 
-    // Strategy 1: All equity stocks (pre-open data covers the full equity market)
+    // Strategy 1: Pre-open covers the broad equity market (IEP / indicative prices)
     try {
       const eqJson = await nseFetch("https://www.nseindia.com/api/market-data-pre-open?key=ALL");
       const eqData: any[] = eqJson.data || [];
-      addEntries(eqData.map((d: any) => ({ ...d.metadata, ...(d.detail || {}) })));
+      addEntries(eqData.map((d: any) => ({ ...d.metadata, ...(d.detail || {}) })), false);
     } catch (e: any) {
       console.warn("Pre-open ALL fetch failed:", e.message);
     }
 
-    // Strategy 2: Gainers + losers (full OHLCV — best quality data for top movers)
+    // Strategies 2-4 provide full-day OHLCV and traded volume — overwrite pre-open entries.
     try {
       const [gJson, lJson] = await Promise.all([
         nseFetch("https://www.nseindia.com/api/live-analysis-variations?index=gainers").catch(() => ({ data: [] })),
         nseFetch("https://www.nseindia.com/api/live-analysis-variations?index=losers").catch(() => ({ data: [] })),
       ]);
-      addEntries(gJson.NIFTY?.data || gJson.data || []);
-      addEntries(lJson.NIFTY?.data || lJson.data || []);
+      addEntries(gJson.NIFTY?.data || gJson.data || [], true);
+      addEntries(lJson.NIFTY?.data || lJson.data || [], true);
     } catch (e: any) {
       console.warn("Gainers/losers fetch failed:", e.message);
     }
 
-    // Strategy 3: Most active by volume (full OHLCV)
     try {
       const activeJson = await nseFetch("https://www.nseindia.com/api/live-analysis-most-active-securities?index=volume");
-      addEntries(activeJson.data || []);
+      addEntries(activeJson.data || [], true);
     } catch (e: any) {
       console.warn("Most active fetch failed:", e.message);
     }
 
-    // Strategy 4: Most active by value
     try {
       const activeValJson = await nseFetch("https://www.nseindia.com/api/live-analysis-most-active-securities?index=value");
-      addEntries(activeValJson.data || []);
+      addEntries(activeValJson.data || [], true);
     } catch (e: any) {
       console.warn("Most active value fetch failed:", e.message);
     }
 
+    const entries = [...bySymbol.values()];
     if (entries.length === 0) {
       throw new Error("All NSE data endpoints failed — no stock data could be fetched");
     }
@@ -365,7 +535,13 @@ export async function fetchBhavcopy(): Promise<NSEBhavEntry[]> {
  * Fetch delivery data from NSE
  */
 export async function fetchDeliveryData(): Promise<NSEDeliveryEntry[]> {
-  return cached<NSEDeliveryEntry[]>("nse_delivery_v2", DATA_TTL, async () => {
+  const dateIso = getLastTradingDate();
+  return cached<NSEDeliveryEntry[]>(`nse_delivery_v3:${dateIso}`, DATA_TTL, async () => {
+    const archive = await fetchArchiveBhavdata(dateIso);
+    if (archive && archive.delivery.length > 0) {
+      return archive.delivery;
+    }
+
     try {
       // Pre-open data includes delivery info in metadata
       const json = await nseFetch("https://www.nseindia.com/api/market-data-pre-open?key=ALL");

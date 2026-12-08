@@ -1,5 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateAINextDayPicks, scanNextDayPicks, fetchFIIDIIActivity, fetchBulkDeals, fetchBlockDeals, fetchBhavcopy } from "@/lib/next-day-picks";
+import {
+  generateAINextDayPicks,
+  scanNextDayPicks,
+  fetchFIIDIIActivity,
+  fetchBulkDeals,
+  fetchBlockDeals,
+  fetchBhavcopy,
+  gradePendingPredictions,
+  getAccuracyStats,
+} from "@/lib/next-day-picks";
 import { requireApproved } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
@@ -8,7 +17,8 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const auth = await requireApproved(); if (auth.error) return auth.error;
   const { searchParams } = new URL(req.url);
-  const mode = searchParams.get("mode") || "ai"; // "ai" | "raw" | "deals" | "fii" | "test"
+  const mode = searchParams.get("mode") || "ai"; // "ai" | "raw" | "deals" | "fii" | "test" | "accuracy"
+  const scope = searchParams.get("scope") === "all_nse" ? "all_nse" : "liquid";
 
   try {
     if (mode === "test") {
@@ -30,13 +40,19 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ bulk, block });
     }
 
+    if (mode === "accuracy") {
+      await gradePendingPredictions();
+      const stats = await getAccuracyStats();
+      return NextResponse.json(stats);
+    }
+
     if (mode === "raw") {
-      const scan = await scanNextDayPicks();
+      const scan = await scanNextDayPicks(scope);
       return NextResponse.json(scan);
     }
 
     // Default: AI-powered picks
-    const report = await generateAINextDayPicks();
+    const report = await generateAINextDayPicks(scope);
     return NextResponse.json(report);
   } catch (e: any) {
     console.error("Next-day picks error:", e);

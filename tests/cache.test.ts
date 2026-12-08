@@ -41,4 +41,20 @@ describe("cached", () => {
     expect(result).toBe("value");
     expect(calls).toBe(1);
   });
+
+  it("coalesces concurrent in-flight calls for the same key", async () => {
+    let calls = 0;
+    const factory = async () => {
+      calls++;
+      await new Promise((r) => setTimeout(r, 25));
+      return "coalesced";
+    };
+    const [a, b] = await Promise.all([
+      cached("inflight-test", 60_000, factory),
+      cached("inflight-test", 60_000, factory),
+    ]);
+    expect(a).toBe("coalesced");
+    expect(b).toBe("coalesced");
+    expect(calls).toBe(1);
+  });
 });
