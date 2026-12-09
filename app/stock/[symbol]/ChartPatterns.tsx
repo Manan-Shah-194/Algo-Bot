@@ -163,7 +163,11 @@ function SwingSection({ data }: { data: any }) {
   const outlook = data.short_term_outlook;
   const levels = data.key_levels || [];
 
-  const biasColor = outlook?.bias === "bullish" ? "green" : outlook?.bias === "bearish" ? "red" : "amber";
+  const biasStyles = outlook?.bias === "bullish"
+    ? { box: "bg-green-500/5 border-green-500/20", text: "text-green-400" }
+    : outlook?.bias === "bearish"
+      ? { box: "bg-red-500/5 border-red-500/20", text: "text-red-400" }
+      : { box: "bg-amber-500/5 border-amber-500/20", text: "text-amber-400" };
 
   return (
     <div className="space-y-4">
@@ -188,9 +192,9 @@ function SwingSection({ data }: { data: any }) {
       {/* Short-term Outlook */}
       {outlook && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className={`bg-${biasColor}-500/5 border border-${biasColor}-500/20 rounded-lg p-3`}>
+          <div className={`${biasStyles.box} border rounded-lg p-3`}>
             <div className="text-xs text-slate-500">Bias</div>
-            <div className={`text-lg font-bold capitalize text-${biasColor}-400`}>{outlook.bias}</div>
+            <div className={`text-lg font-bold capitalize ${biasStyles.text}`}>{outlook.bias}</div>
           </div>
           <div className="bg-white/5 border border-white/10 rounded-lg p-3">
             <div className="text-xs text-slate-500">Risk/Reward</div>

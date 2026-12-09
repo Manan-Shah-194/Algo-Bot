@@ -7,8 +7,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const ALLOWED_UNIVERSES = new Set<UniverseSource>([
-  "nifty50", "nifty_next50", "midcap", "midcap100", "smallcap100",
-  "banknifty", "watchlist", "holdings", "all_nse", "all",
+  "fno", "nifty50", "nifty_next50", "midcap", "midcap100", "smallcap100",
+  "banknifty", "bse_sensex", "bse100", "all_bse", "watchlist", "holdings", "all_nse", "all",
 ]);
 
 export async function GET(req: NextRequest) {

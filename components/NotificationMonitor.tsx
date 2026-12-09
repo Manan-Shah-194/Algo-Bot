@@ -1,16 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useSession } from "next-auth/react";
 
-interface Notification {
+export interface AppNotificationEvent {
   id: string;
-  type: "buy_signal" | "sell_signal" | "stop_loss" | "target_hit" | "signal_change";
+  type: "buy_signal" | "sell_signal" | "stop_loss" | "target_hit" | "signal_change" | "scan_complete";
   priority: "critical" | "high" | "medium" | "low";
   ticker: string;
   title: string;
   message: string;
-  action: string;
+  action?: string;
+  href?: string;
   timestamp: string;
 }
 
@@ -20,22 +22,53 @@ interface Toast {
   message: string;
   type: "buy" | "sell" | "warning" | "info";
   ticker: string;
+  href: string;
   timestamp: number;
 }
 
 const CHECK_INTERVAL = 10 * 60 * 1000; // 10 minutes
-const TOAST_DURATION = 8000;
+const TOAST_DURATION = 9000;
+const SEEN_STORAGE_KEY = "stock_advisor_seen_notifs_v1";
+const MAX_SEEN = 200;
+
+export const APP_NOTIFY_EVENT = "stock-advisor:notify";
+export const ALERTS_UPDATED_EVENT = "stock-advisor:alerts-updated";
+
+export function emitAppNotification(notification: AppNotificationEvent): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(APP_NOTIFY_EVENT, { detail: notification }));
+}
+
+function loadSeenIds(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = window.localStorage.getItem(SEEN_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.slice(-MAX_SEEN)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveSeenIds(ids: Set<string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify([...ids].slice(-MAX_SEEN)));
+  } catch {}
+}
 
 export default function NotificationMonitor() {
   const { data: session, status } = useSession();
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [permissionState, setPermissionState] = useState<NotificationPermission>("default");
-  const seenIds = useRef(new Set<string>());
+  const seenIds = useRef<Set<string>>(new Set());
   const intervalRef = useRef<ReturnType<typeof setInterval>>();
 
   const isApproved = status === "authenticated" && (session?.user as any)?.approved;
 
   useEffect(() => {
+    seenIds.current = loadSeenIds();
     if (typeof window !== "undefined" && "Notification" in window) {
       setPermissionState(Notification.permission);
     }
@@ -48,90 +81,104 @@ export default function NotificationMonitor() {
     }
   }, []);
 
-  const sendBrowserNotification = useCallback((title: string, body: string, ticker: string) => {
-    if ("Notification" in window && Notification.permission === "granted") {
+  const sendBrowserNotification = useCallback((title: string, body: string, href: string, tag: string) => {
+    if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
       const n = new Notification(title, {
         body,
-        icon: "/icon-192.png",
-        badge: "/icon-192.png",
-        tag: ticker,
-        requireInteraction: true,
+        icon: "/icon.png",
+        badge: "/icon.png",
+        tag,
       });
       n.onclick = () => {
         window.focus();
-        window.location.href = `/stock/${encodeURIComponent(ticker)}`;
+        window.location.href = href;
         n.close();
       };
     }
   }, []);
 
-  const addToast = useCallback((notification: Notification) => {
+  const addToast = useCallback((notification: AppNotificationEvent) => {
     const typeMap: Record<string, Toast["type"]> = {
       buy_signal: "buy",
       sell_signal: "sell",
       stop_loss: "warning",
       target_hit: "info",
       signal_change: "warning",
+      scan_complete: "info",
     };
 
+    const href = notification.href || `/stock/${encodeURIComponent(notification.ticker)}`;
     const toast: Toast = {
       id: notification.id,
       title: notification.title,
       message: notification.message,
       type: typeMap[notification.type] || "info",
       ticker: notification.ticker,
+      href,
       timestamp: Date.now(),
     };
 
-    setToasts(prev => [toast, ...prev].slice(0, 5));
+    setToasts(prev => [toast, ...prev.filter(t => t.id !== toast.id)].slice(0, 5));
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== toast.id));
     }, TOAST_DURATION);
   }, []);
 
+  const deliverNotification = useCallback((n: AppNotificationEvent, skipSeenCheck = false) => {
+    if (!skipSeenCheck && seenIds.current.has(n.id)) return;
+    seenIds.current.add(n.id);
+    saveSeenIds(seenIds.current);
+
+    const href = n.href || `/stock/${encodeURIComponent(n.ticker)}`;
+    if (n.priority === "critical" || n.priority === "high" || n.type === "scan_complete") {
+      sendBrowserNotification(n.title, n.message, href, n.id);
+    }
+    addToast(n);
+  }, [addToast, sendBrowserNotification]);
+
   const checkNotifications = useCallback(async () => {
     if (!isApproved) return;
-
     try {
       const res = await fetch("/api/notify/check");
       if (!res.ok) return;
 
       const data = await res.json();
-      const notifications: Notification[] = data.notifications || [];
+      const notifications: AppNotificationEvent[] = data.notifications || [];
+      let deliveredAny = false;
 
       for (const n of notifications) {
-        if (seenIds.current.has(n.id)) continue;
-        seenIds.current.add(n.id);
-
-        // Browser push for critical/high
-        if (n.priority === "critical" || n.priority === "high") {
-          sendBrowserNotification(n.title, n.message, n.ticker);
+        if (!seenIds.current.has(n.id)) {
+          deliverNotification(n);
+          deliveredAny = true;
         }
-
-        // In-app toast for all
-        addToast(n);
+      }
+      if (deliveredAny && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(ALERTS_UPDATED_EVENT));
       }
     } catch {}
-  }, [isApproved, sendBrowserNotification, addToast]);
+  }, [isApproved, deliverNotification]);
 
-  // Request notification permission on first approved login
+  // Listen for instant in-app events (e.g. background Swing/Short scan completion)
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<AppNotificationEvent>).detail;
+      if (detail) deliverNotification(detail, detail.type === "scan_complete");
+    };
+    window.addEventListener(APP_NOTIFY_EVENT, handler);
+    return () => window.removeEventListener(APP_NOTIFY_EVENT, handler);
+  }, [deliverNotification]);
+
   useEffect(() => {
     if (isApproved && permissionState === "default") {
-      const timer = setTimeout(requestPermission, 3000);
+      const timer = setTimeout(requestPermission, 4000);
       return () => clearTimeout(timer);
     }
   }, [isApproved, permissionState, requestPermission]);
 
-  // Start periodic checking
   useEffect(() => {
     if (!isApproved) return;
-
-    // Initial check after 30s (let the page load first)
     const initialTimer = setTimeout(checkNotifications, 30_000);
-
-    // Then every 10 minutes
     intervalRef.current = setInterval(checkNotifications, CHECK_INTERVAL);
-
     return () => {
       clearTimeout(initialTimer);
       if (intervalRef.current) clearInterval(intervalRef.current);
@@ -178,12 +225,13 @@ export default function NotificationMonitor() {
             </svg>
             <div className="flex-1 min-w-0">
               <div className="flex items-start justify-between gap-2">
-                <a
-                  href={`/stock/${encodeURIComponent(toast.ticker)}`}
+                <Link
+                  href={toast.href}
+                  onClick={() => dismissToast(toast.id)}
                   className="text-sm font-semibold text-navy-950 dark:text-slate-100 hover:text-accent-500 transition-colors"
                 >
                   {toast.title}
-                </a>
+                </Link>
                 <button
                   onClick={() => dismissToast(toast.id)}
                   className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 shrink-0"

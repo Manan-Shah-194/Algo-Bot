@@ -213,15 +213,16 @@ export async function fetchGeneralMarketNews(): Promise<NewsItem[]> {
 }
 
 export async function fetchTickerNews(ticker: string): Promise<NewsItem[]> {
-  return cached(`news:ticker:v2:${ticker.toUpperCase()}`, 10 * 60 * 1000, async () => {
+  const cleanTicker = ticker.toUpperCase().replace(/\.(NS|BO)$/i, "");
+  return cached(`news:ticker:v2:${cleanTicker}`, 10 * 60 * 1000, async () => {
     let companyName = "";
-    let query = `${ticker} stock NSE`;
+    let query = `${cleanTicker} stock NSE BSE`;
     try {
       const { getProvider } = await import("./data-providers");
-      const match = (await getProvider().searchSymbols(ticker))[0];
-      if (match && match.name && match.name.toUpperCase() !== ticker.toUpperCase()) {
+      const match = (await getProvider().searchSymbols(cleanTicker))[0];
+      if (match && match.name && match.name.toUpperCase() !== cleanTicker) {
         companyName = match.name;
-        query = `"${match.name}" OR ${ticker} stock`;
+        query = `"${match.name}" OR ${cleanTicker} stock`;
       }
     } catch { /* fall back to plain ticker query */ }
 
@@ -230,13 +231,13 @@ export async function fetchTickerNews(ticker: string): Promise<NewsItem[]> {
 
     const [google, mc, et, bse, scoutquest] = await Promise.allSettled([
       parseFeed(googleUrl, "Google News"),
-      fetchMoneyControlSearch(ticker),
+      fetchMoneyControlSearch(cleanTicker),
       parseFeed(etUrl, "ET Stocks"),
-      fetchBSEAnnouncements(ticker),
-      fetchScoutQuestTicker(ticker),
+      fetchBSEAnnouncements(cleanTicker),
+      fetchScoutQuestTicker(cleanTicker),
     ]);
 
-    const tickerLower = ticker.toLowerCase();
+    const tickerLower = cleanTicker.toLowerCase();
     const companyShort = companyName.toLowerCase().split(/\s+/).filter(w => w.length > 3)[0] || "";
     const matchesTicker = (title: string) => {
       const t = title.toLowerCase();

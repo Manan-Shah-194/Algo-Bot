@@ -80,9 +80,9 @@ export default function AlertsBell() {
 
   useStreamingSocket({ tickers: holdingTickers, onMessage, enabled: holdingTickers.length > 0 });
 
-  // Initial load from DB
+  // Initial load from DB + refresh when NotificationMonitor persists new alerts
   useEffect(() => {
-    (async () => {
+    const loadAlerts = async () => {
       try {
         const res = await fetch("/api/alerts");
         if (!res.ok) return;
@@ -90,7 +90,10 @@ export default function AlertsBell() {
         setDbAlerts(data.alerts || []);
         setUnread(data.unread || 0);
       } catch {}
-    })();
+    };
+    loadAlerts();
+    window.addEventListener("stock-advisor:alerts-updated", loadAlerts);
+    return () => window.removeEventListener("stock-advisor:alerts-updated", loadAlerts);
   }, []);
 
   useEffect(() => {

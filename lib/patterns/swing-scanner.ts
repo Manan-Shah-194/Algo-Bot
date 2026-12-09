@@ -1,4 +1,5 @@
 import { getProvider } from "../data-providers";
+import type { Candle } from "../data-providers/types";
 import { cached } from "../cache";
 import { getUniverse, type UniverseSource } from "../universe";
 import {
@@ -11,9 +12,20 @@ import {
   sma,
   type OHLCVBar,
 } from "../indicators";
+import { detectPatternsFromCandles, type DetectedPattern } from "./pattern-detector";
+import { detectMarketRegime, type MarketRegime } from "../regime";
+import { fetchTickerNews } from "../news";
+import { scoreSentiment, type SentimentResult } from "../sentiment";
 
 export type SwingSetupCategory = "breakout" | "pullback" | "reversal" | "watch";
 export type SwingDirection = "long" | "watch";
+
+export interface SwingNewsContext {
+  label: "positive" | "negative" | "neutral";
+  avgScore: number;
+  count: number;
+  topHeadline: string | null;
+}
 
 export interface SwingScanResult {
   ticker: string;
@@ -34,6 +46,9 @@ export interface SwingScanResult {
   confirmations: string[];
   warnings: string[];
   reasons: string[];
+  patterns: string[];
+  news_sentiment: SwingNewsContext | null;
+  market_regime: string | null;
   indicators: {
     sma20: number | null;
     sma50: number | null;
@@ -51,12 +66,13 @@ export interface SwingScanPage {
   total: number;
   scanned: number;
   next_offset: number | null;
+  market_regime: MarketRegime | null;
   results: SwingScanResult[];
   failed: string[];
 }
 
 const SCAN_TTL = 10 * 60 * 1000;
-const SCAN_CACHE_VERSION = "v2";
+const SCAN_CACHE_VERSION = "v3";
 const CONCURRENCY = 8;
 
 function round(value: number, decimals = 2): number {
@@ -89,7 +105,6 @@ function nearestLevels(bars: OHLCVBar[], price: number): { support: number | nul
   const supports = lows.map(point => point.price).filter(level => level < price * 0.995);
   const resistances = highs.map(point => point.price).filter(level => level > price * 1.005);
 
-  // Merge nearby swing levels so a cluster is treated as one trade level.
   const cluster = (levels: number[]): number | null => {
     if (!levels.length) return null;
     const grouped: number[][] = [];
@@ -124,7 +139,19 @@ function trendFromStructure(bars: OHLCVBar[]): { trend: SwingScanResult["trend"]
   return { trend: "sideways", confidence: 50 };
 }
 
-function scanBars(ticker: string, bars: OHLCVBar[]): SwingScanResult | null {
+/**
+ * Pure swing setup scorer combining price structure, indicators, chart patterns,
+ * NIFTY market regime, and ticker news sentiment.
+ */
+export function analyzeSwingBars(
+  ticker: string,
+  bars: OHLCVBar[],
+  options?: {
+    patterns?: DetectedPattern[];
+    regime?: MarketRegime | null;
+    sentiment?: SentimentResult | null;
+  }
+): SwingScanResult | null {
   if (bars.length < 60) return null;
   const price = bars.at(-1)!.close;
   if (!Number.isFinite(price) || price <= 0) return null;
@@ -199,6 +226,9 @@ function scanBars(ticker: string, bars: OHLCVBar[]): SwingScanResult | null {
     score += 15;
     reasons.push("Volatility is compressed; wait for a bullish breakout before considering a long trade");
     warnings.push("Watch only — no directional trade is recommended yet");
+  } else if (trend === "downtrend") {
+    reasons.push("Stock is in a downtrend (lower highs / lower lows); avoid long swing entries until structure turns bullish");
+    warnings.push("Structural bearish trend — not a long swing candidate");
   } else {
     reasons.push("No complete swing trigger yet; keep this stock on watch only if the structure improves");
   }
@@ -221,14 +251,66 @@ function scanBars(ticker: string, bars: OHLCVBar[]): SwingScanResult | null {
   if (sma200 != null && isLong && price < sma200) warnings.push("Price is against the 200-day trend");
   if (!momentumLong && isLong) warnings.push("Momentum is mixed; avoid chasing without confirmation");
 
+  // Chart pattern confluence
+  const activePatterns = (options?.patterns ?? []).filter(p => p.status === "formed" || p.status === "forming").slice(0, 3);
+  const patternLabels: string[] = [];
+  for (const p of activePatterns) {
+    patternLabels.push(`${p.patternType} (${Math.round(p.confidence)}%)`);
+    if (p.direction === "bullish") {
+      score += p.status === "formed" ? 6 : 3;
+      confirmations.push(`Bullish pattern: ${p.patternType}`);
+    } else if (p.direction === "bearish") {
+      score -= p.status === "formed" ? 8 : 4;
+      warnings.push(`Bearish chart pattern: ${p.patternType}`);
+    }
+  }
+
+  // Market regime alignment
+  const regime = options?.regime ?? null;
+  if (regime) {
+    if (regime.regime === "STRONG_BULL" || regime.regime === "BULL") {
+      score += 4;
+      confirmations.push(`NIFTY regime supportive (${regime.regime.replaceAll("_", " ")})`);
+    } else if (regime.regime === "BEAR" || regime.regime === "STRONG_BEAR") {
+      score -= 10;
+      warnings.push(`NIFTY regime is ${regime.regime.replaceAll("_", " ")} — strict stop-loss required`);
+    } else if (regime.regime === "HIGH_VOLATILITY") {
+      score -= 5;
+      warnings.push("Elevated NIFTY volatility — reduce position size");
+    }
+  }
+
+  // News sentiment alignment
+  let newsContext: SwingNewsContext | null = null;
+  let strongNegativeNews = false;
+  const sent = options?.sentiment ?? null;
+  if (sent && sent.headlines.length > 0) {
+    const { label, avgScore } = sent.aggregate;
+    newsContext = {
+      label,
+      avgScore,
+      count: sent.headlines.length,
+      topHeadline: sent.headlines[0]?.title ?? null,
+    };
+    if (label === "positive" || avgScore >= 60) {
+      score += avgScore >= 72 ? 8 : 5;
+      confirmations.push(`Positive news sentiment (${avgScore}/100)`);
+    } else if (label === "negative" || avgScore <= 40) {
+      const penalty = avgScore <= 32 ? 14 : 8;
+      score -= penalty;
+      warnings.push(`Negative news headwind (${avgScore}/100)`);
+      if (avgScore <= 32) strongNegativeNews = true;
+    }
+  }
+
   score = clamp(score, 0, 100);
-  const setupConfirmation = isLong && longStructure && (
+  const setupConfirmation = isLong && longStructure && !strongNegativeNews && (
     (category === "breakout" && volumeConfirmed && bullishCandle && momentumLong) ||
     ((category === "pullback" || category === "reversal") && pullbackVolume && bullishCandle && momentumLong)
   );
   const status: SwingScanResult["status"] = setupConfirmation && riskReward >= 2 && score >= 70 && confirmations.length >= 2
     ? "confirmed"
-    : score >= 50 ? "forming" : "not_ready";
+    : score >= 50 && direction === "long" ? "forming" : "not_ready";
   if (status === "not_ready") direction = "watch";
   const entryBand = Math.max(fallbackRisk * 0.2, entry * 0.005);
 
@@ -251,6 +333,9 @@ function scanBars(ticker: string, bars: OHLCVBar[]): SwingScanResult | null {
     confirmations,
     warnings,
     reasons,
+    patterns: patternLabels,
+    news_sentiment: newsContext,
+    market_regime: regime?.regime ?? null,
     indicators: {
       sma20: sma20 == null ? null : round(sma20),
       sma50: sma50 == null ? null : round(sma50),
@@ -262,18 +347,42 @@ function scanBars(ticker: string, bars: OHLCVBar[]): SwingScanResult | null {
   };
 }
 
-async function scanTicker(ticker: string): Promise<SwingScanResult | null> {
-  return cached(`swing-scan:${SCAN_CACHE_VERSION}:${ticker}`, SCAN_TTL, async () => {
+async function fetchTickerSentimentSafe(ticker: string): Promise<SentimentResult | null> {
+  try {
+    const items = await Promise.race([
+      fetchTickerNews(ticker),
+      new Promise<[]>(resolve => setTimeout(() => resolve([]), 3500)),
+    ]);
+    if (!items.length) return null;
+    return await Promise.race([
+      scoreSentiment(items.slice(0, 8)),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 4000)),
+    ]);
+  } catch {
+    return null;
+  }
+}
+
+async function scanTickerInternal(
+  ticker: string,
+  regime: MarketRegime | null,
+  withNews: boolean
+): Promise<SwingScanResult | null> {
+  return cached(`swing-scan:${SCAN_CACHE_VERSION}:${withNews ? "full" : "tech"}:${ticker}`, SCAN_TTL, async () => {
     const provider = getProvider();
-    const bars = await provider.getHistoryOHLCV(ticker, "1y");
-    return scanBars(ticker, bars);
+    const candles: Candle[] = await provider.getOHLC(ticker, "1y");
+    if (candles.length < 60) return null;
+    const patterns = detectPatternsFromCandles(ticker, candles);
+    const sentiment = withNews ? await fetchTickerSentimentSafe(ticker) : null;
+    return analyzeSwingBars(ticker, candles, { patterns, regime, sentiment });
   });
 }
 
 export async function scanSwingTicker(ticker: string): Promise<SwingScanResult | null> {
   const normalized = ticker.trim().toUpperCase();
   if (!normalized) return null;
-  return scanTicker(normalized);
+  const regime = await detectMarketRegime().catch(() => null);
+  return scanTickerInternal(normalized, regime, true);
 }
 
 export async function scanSwingUniverse(
@@ -286,7 +395,10 @@ export async function scanSwingUniverse(
     if (signal?.aborted) throw new DOMException("Swing scan cancelled", "AbortError");
   };
   throwIfAborted();
-  const tickers = await getUniverse(universe);
+  const [tickers, regime] = await Promise.all([
+    getUniverse(universe),
+    detectMarketRegime().catch(() => null),
+  ]);
   throwIfAborted();
   const safeOffset = Math.max(0, Math.floor(offset));
   const safeLimit = clamp(Math.floor(limit), 1, 100);
@@ -297,12 +409,31 @@ export async function scanSwingUniverse(
   for (let index = 0; index < pageTickers.length; index += CONCURRENCY) {
     throwIfAborted();
     const batch = pageTickers.slice(index, index + CONCURRENCY);
-    const settled = await Promise.allSettled(batch.map(scanTicker));
+    const settled = await Promise.allSettled(batch.map(t => scanTickerInternal(t, regime, false)));
     settled.forEach((result, batchIndex) => {
       const ticker = batch[batchIndex]!;
       if (result.status === "fulfilled" && result.value) results.push(result.value);
       else failed.push(ticker);
     });
+  }
+
+  // Enrich top promising setups (score >= 55) in this batch with news sentiment
+  const topCandidates = results
+    .filter(r => r.setup_score >= 55 && r.direction === "long")
+    .sort((a, b) => b.setup_score - a.setup_score)
+    .slice(0, 6);
+
+  if (topCandidates.length > 0) {
+    throwIfAborted();
+    await Promise.allSettled(
+      topCandidates.map(async (item) => {
+        const enriched = await scanTickerInternal(item.ticker, regime, true);
+        if (enriched) {
+          const idx = results.findIndex(r => r.ticker === item.ticker);
+          if (idx >= 0) results[idx] = enriched;
+        }
+      })
+    );
   }
 
   results.sort((a, b) => b.setup_score - a.setup_score || b.risk_reward - a.risk_reward);
@@ -314,6 +445,7 @@ export async function scanSwingUniverse(
     total: tickers.length,
     scanned: pageTickers.length,
     next_offset: nextOffset,
+    market_regime: regime,
     results,
     failed,
   };

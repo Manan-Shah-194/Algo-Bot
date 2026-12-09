@@ -1,10 +1,15 @@
 import { all } from "./db";
 import { cached } from "./cache";
+import { NSE_FNO_STOCKS } from "./short-selling/fno";
 
 const NSE_LIST_TTL = 24 * 60 * 60 * 1000; // 24 hours
 
 async function fetchAllNSESymbols(): Promise<string[]> {
-  return cached("nse_all_symbols", NSE_LIST_TTL, async () => {
+  return cached("nse_all_symbols_v2", NSE_LIST_TTL, async () => {
+    const { fetchAllNSEEquityList } = await import("./next-day-picks/nse-data");
+    const csvSymbols = await fetchAllNSEEquityList().catch(() => []);
+    if (csvSymbols.length > 0) return csvSymbols;
+
     const url = "https://www.nseindia.com/api/market-data-pre-open?key=ALL";
     const res = await fetch(url, {
       headers: {
@@ -13,11 +18,11 @@ async function fetchAllNSESymbols(): Promise<string[]> {
         Accept: "application/json",
       },
       cache: "no-store",
+      signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) throw new Error(`NSE API failed: ${res.status}`);
     const json = await res.json();
     const data: { metadata: { symbol: string; series: string } }[] = json.data || [];
-    // Only EQ series (excludes SM/BZ/BE/ST/IV)
     const symbols: string[] = [];
     for (const entry of data) {
       const sym = entry.metadata?.symbol?.trim();
@@ -112,6 +117,15 @@ const BANK_NIFTY: string[] = [
   "BANDHANBNK", "AUBANK",
 ];
 
+const SENSEX_30: string[] = [
+  "RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "BHARTIARTL",
+  "INFY", "SBIN", "ITC", "HINDUNILVR", "LT",
+  "BAJFINANCE", "KOTAKBANK", "MARUTI", "AXISBANK", "SUNPHARMA",
+  "TITAN", "ADANIPORTS", "BAJAJFINSV", "NTPC", "TATAMOTORS",
+  "HCLTECH", "POWERGRID", "ASIANPAINT", "M&M", "WIPRO",
+  "ULTRACEMCO", "TATASTEEL", "TECHM", "JSWSTEEL", "INDUSINDBK",
+];
+
 const EXCLUDED_KINDS = new Set(["crypto"]);
 const INDEX_SYMBOLS = new Set([
   "NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY", "MIDCAP",
@@ -120,15 +134,16 @@ const INDEX_SYMBOLS = new Set([
 
 function isValidStock(symbol: string): boolean {
   const s = symbol.toUpperCase().trim();
-  if (!s || s.length > 20) return false;
+  if (!s || s.length > 24) return false;
   if (INDEX_SYMBOLS.has(s)) return false;
   if (/^(BTC|ETH|SOL|DOGE|XRP|ADA|DOT|AVAX|MATIC|SHIB|LINK|UNI)$/i.test(s)) return false;
   return true;
 }
 
 export type UniverseSource =
-  | "watchlist" | "holdings" | "nifty50" | "nifty_next50"
+  | "watchlist" | "holdings" | "fno" | "nifty50" | "nifty_next50"
   | "midcap" | "midcap100" | "smallcap100" | "banknifty" | "nse_liquid"
+  | "bse_sensex" | "bse100" | "all_bse"
   | "all_nse" | "all";
 
 export async function getUniverse(source: UniverseSource = "all"): Promise<string[]> {
@@ -163,6 +178,10 @@ export async function getUniverse(source: UniverseSource = "all"): Promise<strin
     } catch { /* table might not exist yet */ }
   }
 
+  if (source === "fno") {
+    for (const s of NSE_FNO_STOCKS) add(s);
+  }
+
   if (source === "nifty50" || source === "nse_liquid" || source === "all") {
     for (const s of NIFTY_50) add(s);
   }
@@ -185,6 +204,24 @@ export async function getUniverse(source: UniverseSource = "all"): Promise<strin
 
   if (source === "smallcap100" || source === "all") {
     for (const s of SMALLCAP_100) add(s);
+  }
+
+  const toBse = (s: string) => (s.includes(".") ? s : `${s}.BO`);
+
+  if (source === "bse_sensex") {
+    for (const s of SENSEX_30) add(toBse(s));
+  }
+
+  if (source === "bse100") {
+    for (const s of Array.from(new Set([...SENSEX_30, ...NIFTY_50, ...NIFTY_NEXT_50])).slice(0, 100)) {
+      add(toBse(s));
+    }
+  }
+
+  if (source === "all_bse") {
+    for (const s of [...SENSEX_30, ...NIFTY_50, ...NIFTY_NEXT_50, ...MIDCAP_100, ...SMALLCAP_100, ...BANK_NIFTY]) {
+      add(toBse(s));
+    }
   }
 
   if (source === "all_nse") {
