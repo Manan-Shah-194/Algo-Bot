@@ -1,10 +1,10 @@
-import { cached } from "../cache";
-import { getUniverse } from "../universe";
+import { cached, getCached, setCache } from "../cache";
+import { getUniverse, isValidStock } from "../universe";
 import { fetchBulkDeals, fetchBlockDeals, fetchFIIDIIActivity, getLastTradingDate, nseFetch, nseFetchText } from "../next-day-picks/nse-data";
 import type {
   InsiderAnalysis, InsiderTransaction, InstitutionalCompanyActivity, InstitutionalMarketActivity,
   InsiderSignal, PledgeData, QuarterlyCompanyActivity, QuarterlyInstitutionalActivityResponse,
-  QuarterlyShareholding, ShareholdingEntry, OwnershipTrend,
+  QuarterlyShareholding, ShareholdingEntry, OwnershipTrend, TickerInstitutionalSignal,
 } from "./types";
 
 const INSIDER_TTL = 15 * 60 * 1000;
@@ -12,8 +12,20 @@ type RawDeal = { symbol: string; clientName: string; tradeType: "BUY" | "SELL"; 
 
 const QUARTERLY_TTL = 24 * 60 * 60 * 1000;
 const QUARTERLY_SCAN_TTL = 6 * 60 * 60 * 1000;
-const NSE_SHAREHOLDING_ENDPOINT = "https://www.nseindia.com/api/corporate-share-holdings-master?index=equities&symbol=";
-const NSE_ARCHIVE_ORIGIN = "https://nsearchives.nseindia.com";
+const NSE_SHAREHOLDING_ENDPOINT = "https://www.nseindia.in/api/corporate-share-holdings-master?index=equities&symbol=";
+const NSE_ARCHIVE_ORIGIN = "https://nsearchives.nseindia.in";
+const NON_EQUITY_EXCHANGES = new Set(["NSE", "BSE", "MCX", "NCDEX"]);
+
+export function normalizeInsiderSymbol(rawTicker: string): string {
+  return rawTicker.trim().toUpperCase().replace(/\.(NS|BO)$/i, "");
+}
+
+export function relativePctChange(current: number | null, previous: number | null): number | null {
+  if (current === null || previous === null || !Number.isFinite(current) || !Number.isFinite(previous) || previous <= 0) {
+    return null;
+  }
+  return Math.round(((current - previous) / previous) * 1000) / 10;
+}
 
 function localName(value: string): string {
   return value.split(":").pop()?.trim() || value.trim();
@@ -57,9 +69,12 @@ function isoDate(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-function quarterLabel(date: string): string {
+function quarterLabel(date: string, isOffCycle = false): string {
   const parsed = parseNseDate(date);
   if (!parsed) return date;
+  if (isOffCycle) {
+    return `${parsed.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" })} (Mid-Q filing)`;
+  }
   return parsed.toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" });
 }
 
@@ -123,6 +138,7 @@ function parseShareholdingXbrl(xml: string): Partial<Record<"promoter" | "fii" |
 type ShareholdingFiling = {
   quarterEnd: string;
   periodDistance: number;
+  isOffCycle: boolean;
   filingDate: string | null;
   submissionDate: string | null;
   xbrlUrl: string | null;
@@ -135,7 +151,24 @@ function calendarQuarterEnd(date: Date): Date {
   return new Date(Date.UTC(date.getUTCFullYear(), quarterEndMonth + 1, 0));
 }
 
-async function fetchShareholdingFilings(ticker: string): Promise<ShareholdingFiling[]> {
+export function resolveFilingPeriod(period: Date, nowMs = Date.now()): {
+  quarterEnd: string;
+  periodDistance: number;
+  isStandardQuarter: boolean;
+} {
+  const quarterEndDate = calendarQuarterEnd(period);
+  const periodDistance = Math.abs(quarterEndDate.getTime() - period.getTime());
+  const isStandardQuarter = periodDistance <= 7 * 86400_000 && quarterEndDate.getTime() <= nowMs;
+  // Never snap an off-cycle mid-quarter corporate action filing (e.g. 20 Nov 2026)
+  // forward to an uncompleted future quarter-end like 31 Dec 2026.
+  return {
+    quarterEnd: isStandardQuarter ? isoDate(quarterEndDate) : isoDate(period),
+    periodDistance: isStandardQuarter ? periodDistance : 0,
+    isStandardQuarter,
+  };
+}
+
+async function fetchShareholdingFilings(ticker: string, standardQuartersOnly = false): Promise<ShareholdingFiling[]> {
   const payload = await nseFetch(`${NSE_SHAREHOLDING_ENDPOINT}${encodeURIComponent(ticker)}`);
   const rows = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.results) ? payload.results : [];
   const latestByQuarter = new Map<string, ShareholdingFiling>();
@@ -143,8 +176,8 @@ async function fetchShareholdingFilings(ticker: string): Promise<ShareholdingFil
     const period = parseNseDate(row.date || row.asOnDate || row.quarterEnd || row.period);
     const xbrl = String(row.xbrl || row.xbrlFile || row.xbrlLink || "").trim();
     if (!period) continue;
-    const quarterEndDate = calendarQuarterEnd(period);
-    const quarterEnd = isoDate(quarterEndDate);
+    const { quarterEnd, periodDistance, isStandardQuarter } = resolveFilingPeriod(period);
+    if (standardQuartersOnly && !isStandardQuarter) continue;
     const fallbackPromoterPct = normalizePercentage(numericText(row.pr_and_prgrp || row.promoterPct || row.promoterShareholding));
     const fallbackPublicPct = normalizePercentage(numericText(row.public_val || row.publicPct || row.publicShareholding));
     const placeholder = !xbrl || /^(?:-|n\/a|na|null|undefined)$/i.test(xbrl);
@@ -156,7 +189,8 @@ async function fetchShareholdingFilings(ticker: string): Promise<ShareholdingFil
     if (!url && fallbackPromoterPct === null && fallbackPublicPct === null) continue;
     const filing: ShareholdingFiling = {
       quarterEnd,
-      periodDistance: Math.abs(quarterEndDate.getTime() - period.getTime()),
+      periodDistance,
+      isOffCycle: !isStandardQuarter,
       filingDate: row.broadcastDate || row.date || null,
       submissionDate: row.submissionDate || row.submittedDate || null,
       xbrlUrl: url,
@@ -171,14 +205,15 @@ async function fetchShareholdingFilings(ticker: string): Promise<ShareholdingFil
   return [...latestByQuarter.values()].sort((a, b) => b.quarterEnd.localeCompare(a.quarterEnd)).slice(0, 3);
 }
 
-async function getQuarterlyShareholding(ticker: string): Promise<QuarterlyShareholding[]> {
+async function getQuarterlyShareholding(ticker: string, standardQuartersOnly = false): Promise<QuarterlyShareholding[]> {
   const normalized = ticker.trim().toUpperCase();
-  return cached(`insider_quarterly_${normalized}_v2`, QUARTERLY_TTL, async () => {
-    const filings = await fetchShareholdingFilings(normalized);
+  const modeTag = standardQuartersOnly ? "std" : "all";
+  return cached(`insider_quarterly_${normalized}_${modeTag}_v3`, QUARTERLY_TTL, async () => {
+    const filings = await fetchShareholdingFilings(normalized, standardQuartersOnly);
     const rows: Array<QuarterlyShareholding | null> = await Promise.all(filings.map(async filing => {
       const base = {
         quarter_end: filing.quarterEnd,
-        quarter_label: quarterLabel(filing.quarterEnd),
+        quarter_label: quarterLabel(filing.quarterEnd, filing.isOffCycle),
         filing_date: filing.filingDate,
         submission_date: filing.submissionDate,
         source_url: filing.xbrlUrl,
@@ -217,6 +252,9 @@ function makeQuarterlyCompanyActivity(symbol: string, quarters: QuarterlyShareho
   const oldest = quarters[quarters.length - 1];
   const fiiChangeQoq = difference(latest?.fii_pct ?? null, previous?.fii_pct ?? null);
   const diiChangeQoq = difference(latest?.dii_pct ?? null, previous?.dii_pct ?? null);
+  const promoterChangeQoq = difference(latest?.promoter_pct ?? null, previous?.promoter_pct ?? null);
+  const fiiRelChangeQoq = relativePctChange(latest?.fii_pct ?? null, previous?.fii_pct ?? null);
+  const diiRelChangeQoq = relativePctChange(latest?.dii_pct ?? null, previous?.dii_pct ?? null);
   const fiiChangePeriod = difference(latest?.fii_pct ?? null, oldest?.fii_pct ?? null);
   const diiChangePeriod = difference(latest?.dii_pct ?? null, oldest?.dii_pct ?? null);
   return {
@@ -224,7 +262,10 @@ function makeQuarterlyCompanyActivity(symbol: string, quarters: QuarterlyShareho
     quarters,
     latest_quarter: latest?.quarter_end || "",
     fii_change_qoq: fiiChangeQoq,
+    fii_rel_change_qoq: fiiRelChangeQoq,
     dii_change_qoq: diiChangeQoq,
+    dii_rel_change_qoq: diiRelChangeQoq,
+    promoter_change_qoq: promoterChangeQoq,
     fii_change_period: fiiChangePeriod,
     dii_change_period: diiChangePeriod,
     combined_change_qoq: fiiChangeQoq === null || diiChangeQoq === null ? null : Math.round((fiiChangeQoq + diiChangeQoq) * 100) / 100,
@@ -243,38 +284,67 @@ function ranked(rows: QuarterlyCompanyActivity[], key: keyof QuarterlyCompanyAct
 }
 
 export async function getQuarterlyInstitutionalActivity(signal?: AbortSignal): Promise<QuarterlyInstitutionalActivityResponse> {
-  return cached("insider_quarterly_companies_v2", QUARTERLY_SCAN_TTL, async () => {
-    const throwIfAborted = () => {
-      if (signal?.aborted) throw new DOMException("Quarterly insider scan cancelled", "AbortError");
-    };
+  const cacheKey = "insider_quarterly_companies_v4";
+  const hit = getCached<QuarterlyInstitutionalActivityResponse>(cacheKey);
+  if (hit) return hit;
+
+  const throwIfAborted = () => {
+    if (signal?.aborted) throw new DOMException("Quarterly insider scan cancelled", "AbortError");
+  };
+  throwIfAborted();
+
+  const [watchlist, holdings, nifty50, next50, dealsInfo] = await Promise.all([
+    getUniverse("watchlist").catch(() => []),
+    getUniverse("holdings").catch(() => []),
+    getUniverse("nifty50").catch(() => []),
+    getUniverse("nifty_next50").catch(() => []),
+    rawInstitutionalDeals().catch(() => ({ deals: [] as RawDeal[], asOfDate: getLastTradingDate() })),
+  ]);
+
+  const dealSymbols = dealsInfo.deals.map(d => normalizeInsiderSymbol(d.symbol));
+  const rawList = [...watchlist, ...holdings, ...nifty50, ...next50, ...dealSymbols];
+  const symbols = [...new Set(
+    rawList
+      .map(s => normalizeInsiderSymbol(s))
+      .filter(s => s && !NON_EQUITY_EXCHANGES.has(s) && isValidStock(s))
+  )].slice(0, 120);
+
+  const results: QuarterlyCompanyActivity[] = [];
+  for (let index = 0; index < symbols.length; index += 10) {
     throwIfAborted();
-    const symbols = [...new Set((await getUniverse("all_nse")).map(symbol => symbol.trim().toUpperCase()).filter(Boolean))];
-    const results: QuarterlyCompanyActivity[] = [];
-    // This is deliberately bounded to avoid hammering NSE; the result is cached
-    // for six hours and subsequent page loads are instant.
-    for (let index = 0; index < symbols.length; index += 6) {
-      throwIfAborted();
-      const batch = symbols.slice(index, index + 6);
-      const settled = await Promise.allSettled(batch.map(async symbol => makeQuarterlyCompanyActivity(symbol, await getQuarterlyShareholding(symbol))));
-      throwIfAborted();
-      for (const item of settled) if (item.status === "fulfilled" && item.value.quarters.length) results.push(item.value);
+    const batch = symbols.slice(index, index + 10);
+    const settled = await Promise.allSettled(
+      batch.map(async symbol => makeQuarterlyCompanyActivity(symbol, await getQuarterlyShareholding(symbol, true)))
+    );
+    throwIfAborted();
+    for (const item of settled) {
+      if (item.status === "fulfilled" && item.value.quarters.length) results.push(item.value);
     }
-    const companies = results.sort((a, b) => a.symbol.localeCompare(b.symbol));
-    const quarterEnds = [...new Set(companies.flatMap(company => company.quarters.map(quarter => quarter.quarter_end)))].sort().reverse().slice(0, 3);
-    return {
-      as_of_date: quarterEnds[0] || getLastTradingDate(),
-      quarter_ends: quarterEnds,
-      companies,
-      top_fii_increase: ranked(companies.filter(row => (row.fii_change_period ?? 0) > 0), "fii_change_period", "desc"),
-      top_fii_decrease: ranked(companies.filter(row => (row.fii_change_period ?? 0) < 0), "fii_change_period", "asc"),
-      top_dii_increase: ranked(companies.filter(row => (row.dii_change_period ?? 0) > 0), "dii_change_period", "desc"),
-      top_dii_decrease: ranked(companies.filter(row => (row.dii_change_period ?? 0) < 0), "dii_change_period", "asc"),
-      top_combined_increase: ranked(companies.filter(row => (row.combined_change_period ?? 0) > 0), "combined_change_period", "desc"),
-      top_combined_decrease: ranked(companies.filter(row => (row.combined_change_period ?? 0) < 0), "combined_change_period", "asc"),
-      top_combined_movement: companies.filter(row => typeof row.combined_change_period === "number").sort((a, b) => Math.abs(Number(b.combined_change_period)) - Math.abs(Number(a.combined_change_period))).slice(0, 25),
-      coverage_note: "This table uses NSE corporate shareholding filings as of each quarter-end. FII/DII company-level daily flow is not publicly published; the movement is the percentage-point change in reported ownership between the latest three available quarters. Companies with no usable NSE XBRL filing are omitted.",
-    };
-  });
+  }
+
+  const companies = results.sort((a, b) => a.symbol.localeCompare(b.symbol));
+  const quarterEnds = [...new Set(companies.flatMap(company => company.quarters.map(quarter => quarter.quarter_end)))].sort().reverse().slice(0, 3);
+  const response: QuarterlyInstitutionalActivityResponse = {
+    as_of_date: quarterEnds[0] || getLastTradingDate(),
+    quarter_ends: quarterEnds,
+    companies,
+    top_fii_increase: ranked(companies.filter(row => (row.fii_change_qoq ?? 0) > 0), "fii_change_qoq", "desc"),
+    top_fii_decrease: ranked(companies.filter(row => (row.fii_change_qoq ?? 0) < 0), "fii_change_qoq", "asc"),
+    top_dii_increase: ranked(companies.filter(row => (row.dii_change_qoq ?? 0) > 0), "dii_change_qoq", "desc"),
+    top_dii_decrease: ranked(companies.filter(row => (row.dii_change_qoq ?? 0) < 0), "dii_change_qoq", "asc"),
+    top_combined_increase: ranked(companies.filter(row => (row.combined_change_qoq ?? 0) > 0), "combined_change_qoq", "desc"),
+    top_combined_decrease: ranked(companies.filter(row => (row.combined_change_qoq ?? 0) < 0), "combined_change_qoq", "asc"),
+    top_combined_movement: companies
+      .filter(row => typeof row.combined_change_qoq === "number")
+      .sort((a, b) => Math.abs(Number(b.combined_change_qoq)) - Math.abs(Number(a.combined_change_qoq)))
+      .slice(0, 25),
+    coverage_note: `Scans NSE XBRL shareholding filings across ${symbols.length} liquid NSE companies (Nifty 50, Nifty Next 50, watchlist/holdings, and active deal symbols). Compares completed calendar quarters and shows company stake change (% stake) + relative QoQ % movement (not ₹ Crores, as NSE filings report % ownership only).`,
+  };
+
+  if (companies.length > 0) {
+    setCache(cacheKey, response, QUARTERLY_SCAN_TTL);
+  }
+  return response;
 }
 
 function dealCategory(clientName: string): "fii" | "dii" | null {
@@ -301,22 +371,26 @@ async function rawInstitutionalDeals(): Promise<{ deals: RawDeal[]; asOfDate: st
 }
 
 export async function getInstitutionalMarketActivity(): Promise<InstitutionalMarketActivity | null> {
-  return cached("insider_market_activity_v2", INSIDER_TTL, async () => {
-    const activity = await fetchFIIDIIActivity();
-    if (!activity) return null;
-    return {
-      as_of_date: activity.as_of_date,
-      fii_buy: activity.fii_buy,
-      fii_sell: activity.fii_sell,
-      fii_net: activity.fii_net,
-      fii_net_pct: pctOfGross(activity.fii_net, activity.fii_buy, activity.fii_sell),
-      dii_buy: activity.dii_buy,
-      dii_sell: activity.dii_sell,
-      dii_net: activity.dii_net,
-      dii_net_pct: pctOfGross(activity.dii_net, activity.dii_buy, activity.dii_sell),
-      combined_net: activity.fii_net + activity.dii_net,
-    };
-  });
+  const cacheKey = "insider_market_activity_v2";
+  const hit = getCached<InstitutionalMarketActivity>(cacheKey);
+  if (hit) return hit;
+
+  const activity = await fetchFIIDIIActivity();
+  if (!activity) return null;
+  const result: InstitutionalMarketActivity = {
+    as_of_date: activity.as_of_date,
+    fii_buy: activity.fii_buy,
+    fii_sell: activity.fii_sell,
+    fii_net: activity.fii_net,
+    fii_net_pct: pctOfGross(activity.fii_net, activity.fii_buy, activity.fii_sell),
+    dii_buy: activity.dii_buy,
+    dii_sell: activity.dii_sell,
+    dii_net: activity.dii_net,
+    dii_net_pct: pctOfGross(activity.dii_net, activity.dii_buy, activity.dii_sell),
+    combined_net: activity.fii_net + activity.dii_net,
+  };
+  setCache(cacheKey, result, INSIDER_TTL);
+  return result;
 }
 
 export async function getInstitutionalCompanyActivity(): Promise<{ as_of_date: string; top_buying: InstitutionalCompanyActivity[]; top_selling: InstitutionalCompanyActivity[]; coverage_note: string }> {
@@ -365,9 +439,103 @@ function buildSignals(deals: InsiderTransaction[]): InsiderSignal[] {
   return signals;
 }
 
+export function buildInstitutionalSignalFromQuarters(
+  symbol: string,
+  quarters: QuarterlyShareholding[]
+): TickerInstitutionalSignal | null {
+  if (!quarters.length) return null;
+  const latest = quarters[0];
+  const previous = quarters[1];
+  const fiiQoq = difference(latest?.fii_pct ?? null, previous?.fii_pct ?? null);
+  const diiQoq = difference(latest?.dii_pct ?? null, previous?.dii_pct ?? null);
+  const promoterQoq = difference(latest?.promoter_pct ?? null, previous?.promoter_pct ?? null);
+  const fiiRelQoq = relativePctChange(latest?.fii_pct ?? null, previous?.fii_pct ?? null);
+  const diiRelQoq = relativePctChange(latest?.dii_pct ?? null, previous?.dii_pct ?? null);
+
+  let score = 50;
+  if (fiiQoq !== null) score += Math.max(-20, Math.min(20, fiiQoq * 6));
+  if (diiQoq !== null) score += Math.max(-20, Math.min(20, diiQoq * 6));
+  if (fiiQoq !== null && diiQoq !== null) {
+    if (fiiQoq > 0.25 && diiQoq > 0.25) score += 8;
+    else if (fiiQoq < -0.25 && diiQoq < -0.25) score -= 8;
+  }
+  if (promoterQoq !== null && promoterQoq < -2) score -= 6;
+  const clamped = Math.round(Math.max(0, Math.min(100, score)));
+
+  let stance: TickerInstitutionalSignal["stance"] = "neutral";
+  if ((fiiQoq ?? 0) > 0.1 && (diiQoq ?? 0) > 0.1) stance = "accumulating";
+  else if ((fiiQoq ?? 0) < -0.1 && (diiQoq ?? 0) < -0.1) stance = "distributing";
+  else if ((fiiQoq ?? 0) + (diiQoq ?? 0) > 0.4) stance = "accumulating";
+  else if ((fiiQoq ?? 0) + (diiQoq ?? 0) < -0.4) stance = "distributing";
+  else if (fiiQoq !== null && diiQoq !== null && Math.sign(fiiQoq) !== Math.sign(diiQoq) && (Math.abs(fiiQoq) > 0.2 || Math.abs(diiQoq) > 0.2)) {
+    stance = "mixed";
+  }
+
+  const parts: string[] = [];
+  if (fiiQoq !== null) {
+    parts.push(`FII ${fiiQoq >= 0 ? "+" : ""}${fiiQoq.toFixed(2)}% stake${fiiRelQoq !== null ? ` (${fiiRelQoq >= 0 ? "+" : ""}${fiiRelQoq.toFixed(1)}% QoQ)` : ""}`);
+  }
+  if (diiQoq !== null) {
+    parts.push(`DII ${diiQoq >= 0 ? "+" : ""}${diiQoq.toFixed(2)}% stake${diiRelQoq !== null ? ` (${diiRelQoq >= 0 ? "+" : ""}${diiRelQoq.toFixed(1)}% QoQ)` : ""}`);
+  }
+
+  return {
+    symbol,
+    latest_quarter: latest.quarter_label,
+    prev_quarter: previous?.quarter_label ?? null,
+    fii_curr_pct: latest.fii_pct,
+    fii_prev_pct: previous?.fii_pct ?? null,
+    fii_change_qoq: fiiQoq,
+    fii_rel_change_qoq: fiiRelQoq,
+    dii_curr_pct: latest.dii_pct,
+    dii_prev_pct: previous?.dii_pct ?? null,
+    dii_change_qoq: diiQoq,
+    dii_rel_change_qoq: diiRelQoq,
+    promoter_curr_pct: latest.promoter_pct,
+    promoter_change_qoq: promoterQoq,
+    institutional_score: clamped,
+    stance,
+    summary: parts.length
+      ? `${latest.quarter_label} vs ${previous?.quarter_label ?? "prior quarter"}: ${parts.join(", ")}.`
+      : `${latest.quarter_label}: FII ${latest.fii_pct ?? "—"}%, DII ${latest.dii_pct ?? "—"}%.`,
+  };
+}
+
+export async function getTickerInstitutionalSignal(symbol: string): Promise<TickerInstitutionalSignal | null> {
+  const clean = normalizeInsiderSymbol(symbol);
+  if (!clean || NON_EQUITY_EXCHANGES.has(clean) || !isValidStock(clean)) return null;
+  try {
+    const quarters = await getQuarterlyShareholding(clean);
+    return buildInstitutionalSignalFromQuarters(clean, quarters);
+  } catch {
+    return null;
+  }
+}
+
 export async function analyzeInsiderActivity(ticker: string): Promise<InsiderAnalysis> {
-  const normalized = ticker.trim().toUpperCase();
-  return cached(`insider_${normalized}_v3`, INSIDER_TTL, async () => {
+  const rawUpper = ticker.trim().toUpperCase();
+  const normalized = normalizeInsiderSymbol(rawUpper);
+  const asOfDefault = getLastTradingDate();
+
+  if (!normalized || NON_EQUITY_EXCHANGES.has(normalized) || !isValidStock(normalized)) {
+    return {
+      ticker: rawUpper || normalized,
+      name: rawUpper || normalized,
+      shareholding: [],
+      ownership_trends: [],
+      quarterly_shareholding: [],
+      recent_transactions: [],
+      pledge_data: { promoter_pledge_pct: 0, change_1q: 0, risk_level: "none", note: "Promoter pledge data is only available for listed equity tickers." },
+      signals: [{ type: "neutral", message: `${rawUpper} is an index or exchange code, not an NSE-listed equity ticker. Try RELIANCE, TCS, HDFCBANK, or BSE.`, category: "institutional", significance: "low" }],
+      confidence_impact: "Enter an NSE-listed company ticker (e.g., RELIANCE, INFY, TATAELXSI) to view XBRL shareholding filings.",
+      ai_summary: `"${rawUpper}" is not an NSE-listed company equity symbol (NSE exchange itself is unlisted; use BSE for BSE Ltd or an equity symbol like RELIANCE).`,
+      as_of_date: asOfDefault,
+      data_source: "NSE FII/DII market activity + NSE reported bulk/block deals + NSE quarterly shareholding XBRL filings",
+      coverage_note: "Shareholding XBRL filings apply only to listed NSE equities, not market indices or exchange codes.",
+    };
+  }
+
+  return cached(`insider_${normalized}_v4`, INSIDER_TTL, async () => {
     const [{ deals, asOfDate }, quarterlyShareholding] = await Promise.all([
       rawInstitutionalDeals(),
       getQuarterlyShareholding(normalized).catch(error => {
@@ -376,7 +544,7 @@ export async function analyzeInsiderActivity(ticker: string): Promise<InsiderAna
       }),
     ]);
     const transactions: InsiderTransaction[] = deals
-      .filter(deal => deal.symbol.toUpperCase() === normalized)
+      .filter(deal => normalizeInsiderSymbol(deal.symbol) === normalized)
       .map(deal => {
         const category: InsiderTransaction["category"] = dealCategory(deal.clientName) ?? "institutional";
         return {
@@ -405,11 +573,26 @@ export async function analyzeInsiderActivity(ticker: string): Promise<InsiderAna
     const shareholding: ShareholdingEntry[] = validCategoryRows.map(row => ({ category: row.category, pct: row.current, change: difference(row.current, row.previous) ?? 0, quarter: latest?.quarter_label || "" }));
     const ownership_trends: OwnershipTrend[] = validCategoryRows.map(row => {
       const qoq = difference(row.current, row.previous) ?? 0;
+      const relQoq = relativePctChange(row.current, row.previous);
       const period = difference(row.current, row.oldest) ?? 0;
-      return { category: row.category, current_pct: row.current, change_1q: qoq, change_1y: period, trend: period > 0.1 ? "increasing" as const : period < -0.1 ? "decreasing" as const : "stable" as const };
+      return {
+        category: row.category,
+        current_pct: row.current,
+        prev_pct: row.previous,
+        change_1q: qoq,
+        rel_change_1q: relQoq,
+        change_1y: period,
+        trend: period > 0.1 ? "increasing" as const : period < -0.1 ? "decreasing" as const : "stable" as const,
+      };
     });
-    const quarterlySummary = latest
-      ? `Latest NSE shareholding (${latest.quarter_label}): FII ${latest.fii_pct === null ? "—" : latest.fii_pct.toFixed(2) + "%"}, DII ${latest.dii_pct === null ? "—" : latest.dii_pct.toFixed(2) + "%"}.`
+    const instSignal = buildInstitutionalSignalFromQuarters(normalized, quarterlyShareholding);
+    if (instSignal?.stance === "accumulating") {
+      signals.unshift({ type: "bullish", message: `Quarterly institutional accumulation (${instSignal.summary})`, category: "institutional", significance: "high" });
+    } else if (instSignal?.stance === "distributing") {
+      signals.unshift({ type: "bearish", message: `Quarterly institutional selling (${instSignal.summary})`, category: "institutional", significance: "high" });
+    }
+    const quarterlySummary = instSignal
+      ? instSignal.summary
       : "NSE quarterly shareholding is not available for this ticker yet.";
     return {
       ticker: normalized,
@@ -421,12 +604,12 @@ export async function analyzeInsiderActivity(ticker: string): Promise<InsiderAna
       pledge_data: { promoter_pledge_pct: 0, change_1q: 0, risk_level: "none", note: "Promoter pledge data is not available from the connected NSE deal feed." } as PledgeData,
       signals,
       confidence_impact: bullish > bearish ? "Reported institutional activity is a positive supporting signal, not a standalone recommendation" : bearish > bullish ? "Reported institutional activity is a negative risk signal, not a standalone recommendation" : "No directional institutional signal is available",
-      ai_summary: `${quarterlySummary} ${transactions.length ? `${transactions.length} identifiable FII/DII bulk/block deal(s) were also found in the current feed; those deals do not represent every institutional transaction.` : "No identifiable FII/DII bulk/block deal was found in the current feed; that is not proof that institutions did not trade the stock."}`,
+      ai_summary: `${quarterlySummary} ${transactions.length ? `${transactions.length} identifiable FII/DII bulk/block deal(s) were also found in the current feed.` : "No identifiable FII/DII bulk/block deal was found in the current feed."}`,
       as_of_date: asOfDate,
       data_source: "NSE FII/DII market activity + NSE reported bulk/block deals + NSE quarterly shareholding XBRL filings",
-      coverage_note: "Company-level FII/DII daily flow is not publicly published. The quarter table is the percentage ownership reported in NSE shareholding filings as of each quarter-end; changes are percentage-point movements, not rupee buy/sell flow.",
+      coverage_note: "Company-level FII/DII daily flow is not publicly published. The quarter table is the percentage ownership reported in NSE shareholding filings as of each quarter-end; changes show both percentage-point (pp) and relative QoQ % movement.",
     };
   });
 }
 
-export type { InsiderAnalysis, InsiderSignal, ShareholdingEntry, OwnershipTrend, PledgeData, InstitutionalMarketActivity, InstitutionalCompanyActivity, QuarterlyShareholding, QuarterlyCompanyActivity, QuarterlyInstitutionalActivityResponse } from "./types";
+export type { InsiderAnalysis, InsiderSignal, ShareholdingEntry, OwnershipTrend, PledgeData, InstitutionalMarketActivity, InstitutionalCompanyActivity, QuarterlyShareholding, QuarterlyCompanyActivity, QuarterlyInstitutionalActivityResponse, TickerInstitutionalSignal } from "./types";

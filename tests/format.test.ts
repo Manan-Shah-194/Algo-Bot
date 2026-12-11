@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatINR, signPrefix, CALL_COLORS } from "../lib/format";
+import { formatINR, signPrefix, CALL_COLORS, parseTimestampMs, timeAgo } from "../lib/format";
 
 describe("formatINR", () => {
   it("formats with rupee symbol and Indian locale", () => {
@@ -43,5 +43,18 @@ describe("CALL_COLORS", () => {
       expect(c.text).toBeTruthy();
       expect(c.border).toBeTruthy();
     }
+  });
+});
+
+describe("parseTimestampMs & timeAgo", () => {
+  it("treats timezone-less SQLite CURRENT_TIMESTAMP as UTC rather than local IST", () => {
+    const sqliteTs = "2026-12-09 10:18:00";
+    const expectedUtcMs = Date.parse("2026-12-09T10:18:00Z");
+    expect(parseTimestampMs(sqliteTs)).toBe(expectedUtcMs);
+    // 10 minutes later (10:28 UTC = 15:58 IST) should report 10m ago, NOT 5h ago
+    const tenMinLater = expectedUtcMs + 10 * 60_000;
+    expect(timeAgo(sqliteTs, tenMinLater)).toBe("10m ago");
+    expect(timeAgo("2026-12-09T10:18:00Z", tenMinLater)).toBe("10m ago");
+    expect(timeAgo(sqliteTs, expectedUtcMs - 5_000)).toBe("just now");
   });
 });

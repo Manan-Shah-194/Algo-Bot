@@ -23,11 +23,13 @@ import { scoreSentiment, type SentimentResult } from "../sentiment";
 import { getUniverse } from "../universe";
 import { candleDateIST } from "./tracker";
 import { computeSectorOutlooks, type SectorPrediction } from "./sectors";
+import { isFnoEligible } from "../short-selling/fno";
 
 export type ScanScope = "liquid" | "all_nse";
 
 const SCAN_TTL = 15 * 60 * 1000;
-const MIN_LIQUID_TURNOVER_RS = 5_000_000; // ₹50 Lakhs minimum daily turnover when volume is reported
+const MIN_LIQUID_TURNOVER_RS = 20_000_000; // ₹2 Cr minimum daily turnover to filter illiquid microcaps
+const MIN_STOCK_PRICE_RS = 2; // Allow liquid penny/smallcap stocks >= ₹2 (e.g. PCJEWELLER, SUZLON)
 
 export interface NewsSentimentSummary {
   label: "positive" | "negative" | "neutral";
@@ -146,19 +148,26 @@ function computeCandleParts(o: number, h: number, l: number, c: number) {
 function scoreClosingPattern(closeStrength: number, changePct: number): { score: number; signal: string } {
   let score = 0;
   let signal = "";
+  const absMove = Math.abs(changePct);
 
-  if (closeStrength >= 85 && changePct > 0) {
-    score = 26 + Math.min(14, changePct * 4);
-    signal = "Closed near day high with gains — strong bullish close";
-  } else if (closeStrength >= 75 && changePct > 1) {
-    score = 22;
+  if (closeStrength >= 82 && changePct >= 0.8 && absMove <= 5.5) {
+    score = 24 + Math.min(8, changePct * 2);
+    signal = "Closed near day high on healthy gain — strong next-day continuation posture";
+  } else if (closeStrength >= 72 && changePct >= 0.5 && absMove <= 6) {
+    score = 18;
     signal = "Strong close in upper range";
-  } else if (closeStrength <= 15 && changePct < 0) {
-    score = -(26 + Math.min(14, Math.abs(changePct) * 4));
-    signal = "Closed near day low with losses — strong bearish close";
-  } else if (closeStrength <= 25 && changePct < -1) {
-    score = -22;
+  } else if (closeStrength >= 75 && changePct > 5.5) {
+    score = 8;
+    signal = `Closed near high after extended +${changePct.toFixed(1)}% spike (watch pullback)`;
+  } else if (closeStrength <= 18 && changePct <= -0.8 && absMove <= 5.5) {
+    score = -(24 + Math.min(8, absMove * 2));
+    signal = "Closed near day low on controlled drop — strong bearish continuation posture";
+  } else if (closeStrength <= 28 && changePct <= -0.5 && absMove <= 6) {
+    score = -18;
     signal = "Weak close in lower range";
+  } else if (closeStrength <= 25 && changePct < -5.5) {
+    score = -8;
+    signal = `Closed near low after sharp ${changePct.toFixed(1)}% sell-off (bounce risk)`;
   } else if (closeStrength >= 70 && changePct < -0.5) {
     score = 14;
     signal = "Recovery close — dipped but recovered to upper range (bullish reversal)";
@@ -169,7 +178,7 @@ function scoreClosingPattern(closeStrength: number, changePct: number): { score:
     signal = "Neutral closing pattern";
   }
 
-  return { score: Math.max(-40, Math.min(40, Math.round(score))), signal };
+  return { score: Math.max(-34, Math.min(34, Math.round(score))), signal };
 }
 
 function scoreDelivery(deliveryPct: number | null, changePct: number): { score: number; signal: string } {
@@ -245,27 +254,33 @@ export function scoreStockVolumeSurge(
   return { score: 0, signal: `Normal volume (${volumeRatio.toFixed(1)}x 20D avg)` };
 }
 
-function scoreMomentum(changePct: number): { score: number; signal: string } {
+export function scoreMomentum(changePct: number): { score: number; signal: string } {
   let score = 0;
   let signal = "";
 
-  if (changePct >= 5) {
-    score = 18;
-    signal = `Strong rally +${changePct.toFixed(1)}% — momentum continuation likely`;
-  } else if (changePct >= 3) {
-    score = 12;
-    signal = `Solid gain +${changePct.toFixed(1)}%`;
-  } else if (changePct >= 1) {
-    score = 6;
-    signal = `Mild positive +${changePct.toFixed(1)}%`;
-  } else if (changePct <= -5) {
-    score = -18;
-    signal = `Sharp sell-off ${changePct.toFixed(1)}% — bearish momentum`;
-  } else if (changePct <= -3) {
+  if (changePct > 6.2) {
     score = -12;
-    signal = `Significant decline ${changePct.toFixed(1)}%`;
-  } else if (changePct <= -1) {
-    score = -6;
+    signal = `Overextended rally +${changePct.toFixed(1)}% today — next-day profit-booking risk`;
+  } else if (changePct > 4.2) {
+    score = 8;
+    signal = `Strong rally +${changePct.toFixed(1)}% — moderate continuation edge`;
+  } else if (changePct >= 1.2) {
+    score = 16;
+    signal = `Sweet-spot momentum +${changePct.toFixed(1)}% — controlled breakout room`;
+  } else if (changePct >= 0.4) {
+    score = 7;
+    signal = `Steady positive +${changePct.toFixed(1)}%`;
+  } else if (changePct < -6.2) {
+    score = 12;
+    signal = `Overextended sell-off ${changePct.toFixed(1)}% today — oversold bounce risk`;
+  } else if (changePct < -4.2) {
+    score = -8;
+    signal = `Sharp decline ${changePct.toFixed(1)}% — moderate bearish continuation`;
+  } else if (changePct <= -1.2) {
+    score = -16;
+    signal = `Sweet-spot breakdown ${changePct.toFixed(1)}% — controlled downside room`;
+  } else if (changePct <= -0.4) {
+    score = -7;
     signal = `Mild negative ${changePct.toFixed(1)}%`;
   } else {
     signal = `Flat day (${changePct.toFixed(1)}%)`;
@@ -454,7 +469,7 @@ export function scoreTechnicalConfluence(
   const atrVal = ind.atr14 ?? price * 0.02;
   const atrPct = price > 0 ? Math.round((atrVal / price) * 1000) / 10 : null;
 
-  // Chart-anchored Support & Resistance from swing highs/lows + 20D/50D levels
+  // Chart-anchored Support & Resistance from swing highs/lows capped to realistic 1-day BTST ranges
   const highs = findSwingHighs(candles, 3, 6).map(h => h.price).filter(p => p > price * 1.003);
   const lows = findSwingLows(candles, 3, 6).map(l => l.price).filter(p => p < price * 0.997);
   const nearestRes = highs.length ? Math.min(...highs) : (ind.supportResistance?.nearestResistance ?? null);
@@ -463,25 +478,29 @@ export function scoreTechnicalConfluence(
   let slPrice: number;
   let tgtPrice: number;
   if (direction === "bullish") {
-    const rawSl = nearestSup != null && nearestSup > price * 0.955
-      ? nearestSup - atrVal * 0.25
-      : price - atrVal * 1.15;
-    slPrice = Math.min(price * 0.992, Math.max(price * 0.955, rawSl));
-    const minRisk = Math.max(price - slPrice, price * 0.008);
-    const rawTgt = nearestRes != null && nearestRes - price >= minRisk * 1.5 && nearestRes <= price * 1.10
+    const rawSl = nearestSup != null && nearestSup >= price * 0.978
+      ? nearestSup - atrVal * 0.15
+      : price - atrVal * 0.85;
+    // 1-day BTST SL: 1.0% to 2.4%
+    slPrice = Math.min(price * 0.990, Math.max(price * 0.976, rawSl));
+    const minRisk = Math.max(price - slPrice, price * 0.01);
+    const rawTgt = nearestRes != null && nearestRes - price >= minRisk * 1.5 && nearestRes <= price * 1.048
       ? nearestRes
-      : price + Math.max(minRisk * 1.85, atrVal * 1.9);
-    tgtPrice = Math.min(price * 1.10, Math.max(price + minRisk * 1.55, rawTgt));
+      : price + Math.max(minRisk * 1.8, atrVal * 1.35);
+    // Realistic 1-day target: 1.8% to 4.8%
+    tgtPrice = Math.min(price * 1.048, Math.max(price * 1.018, price + minRisk * 1.55, rawTgt));
   } else {
-    const rawSl = nearestRes != null && nearestRes < price * 1.045
-      ? nearestRes + atrVal * 0.25
-      : price + atrVal * 1.15;
-    slPrice = Math.max(price * 1.008, Math.min(price * 1.045, rawSl));
-    const minRisk = Math.max(slPrice - price, price * 0.008);
-    const rawTgt = nearestSup != null && price - nearestSup >= minRisk * 1.5 && nearestSup >= price * 0.90
+    const rawSl = nearestRes != null && nearestRes <= price * 1.022
+      ? nearestRes + atrVal * 0.15
+      : price + atrVal * 0.85;
+    // 1-day bearish SL: 1.0% to 2.4%
+    slPrice = Math.max(price * 1.010, Math.min(price * 1.024, rawSl));
+    const minRisk = Math.max(slPrice - price, price * 0.01);
+    const rawTgt = nearestSup != null && price - nearestSup >= minRisk * 1.5 && nearestSup >= price * 0.952
       ? nearestSup
-      : price - Math.max(minRisk * 1.85, atrVal * 1.9);
-    tgtPrice = Math.max(price * 0.90, Math.min(price - minRisk * 1.55, rawTgt));
+      : price - Math.max(minRisk * 1.8, atrVal * 1.35);
+    // Realistic 1-day bearish target: 1.8% to 4.8%
+    tgtPrice = Math.max(price * 0.952, Math.min(price * 0.982, price - minRisk * 1.55, rawTgt));
   }
 
   const slPct = Math.round((Math.abs(price - slPrice) / price) * 1000) / 10;
@@ -621,26 +640,61 @@ async function enrichHistoricalAndTechnical(
     if (return5 > 0) histScore += 6;
     else if (return5 < -4) histScore -= 6;
 
-    const bullishConfirmed = last > sma50 && sma20 >= sma50 * 0.995 && return20 > -1 && volumeRatio >= 0.8 && priceGap < 0.15;
-    const bearishConfirmed = last < sma50 && sma20 <= sma50 * 1.005 && return20 < 1 && volumeRatio >= 0.8 && priceGap < 0.15;
-    const confirmed = signal.direction === "bullish" ? bullishConfirmed : bearishConfirmed;
-
     const patterns = detectPatternsFromCandles(signal.symbol, candles);
     const tech = scoreTechnicalConfluence(candles, patterns, signal.direction);
+    const rsi = tech.snapshot.rsi14;
+
+    // Anti-exhaustion guards: never chase stocks already up/down >6.5% today, +14% 5D, or extreme RSI
+    const bullNotOverextended =
+      signal.changePct <= 6.5 &&
+      return5 <= 14 &&
+      (rsi == null || rsi <= 74);
+    const bearNotOversold =
+      signal.changePct >= -6.5 &&
+      return5 >= -14 &&
+      (rsi == null || rsi >= 26);
+
+    const bullishConfirmed =
+      bullNotOverextended &&
+      last > sma50 &&
+      sma20 >= sma50 * 0.995 &&
+      return20 > -1 &&
+      volumeRatio >= 0.9 &&
+      priceGap < 0.15;
+    const bearishStructural =
+      last < sma50 &&
+      sma20 <= sma50 * 1.01 &&
+      return20 < 2 &&
+      volumeRatio >= 0.9;
+    const bearishFreshBreakdown =
+      last < sma20 &&
+      signal.changePct <= -1.2 &&
+      return5 < 0 &&
+      volumeRatio >= 1.05 &&
+      (rsi == null || rsi <= 52);
+    const bearishConfirmed =
+      bearNotOversold &&
+      (bearishStructural || bearishFreshBreakdown) &&
+      priceGap < 0.15;
+    const confirmed = signal.direction === "bullish" ? bullishConfirmed : bearishConfirmed;
+
+    const rejection = confirmed
+      ? undefined
+      : signal.direction === "bullish"
+        ? (!bullNotOverextended ? "overextended_spike_or_rsi" : "trend_or_momentum_not_confirmed")
+        : (!bearNotOversold
+            ? "oversold_or_crash_exhausted"
+            : "bearish_trend_not_confirmed");
 
     return {
       confirmed,
-      rejection: confirmed
-        ? undefined
-        : signal.direction === "bullish"
-          ? "trend_or_momentum_not_confirmed"
-          : "bearish_trend_not_confirmed",
+      rejection,
       histScore,
       histSignal: `6M ${signal.direction} trend ${
         signal.direction === "bullish"
           ? (last > sma20 && sma20 > sma50 ? "aligned" : "mixed")
-          : (last < sma20 && sma20 < sma50 ? "aligned" : "mixed")
-      }; 5D ${return5 >= 0 ? "+" : ""}${return5.toFixed(1)}%, 20D ${return20 >= 0 ? "+" : ""}${return20.toFixed(1)}%, vol ${volumeRatio.toFixed(1)}x 20D avg`,
+          : (last < sma20 && sma20 < sma50 ? "aligned" : bearishFreshBreakdown ? "20D breakdown" : "mixed")
+      }${signal.direction === "bearish" ? (isFnoEligible(signal.symbol) ? " · F&O short-eligible" : " · Intraday/Exit warning (Cash)") : ""}; 5D ${return5 >= 0 ? "+" : ""}${return5.toFixed(1)}%, 20D ${return20 >= 0 ? "+" : ""}${return20.toFixed(1)}%, vol ${volumeRatio.toFixed(1)}x 20D avg`,
       volumeRatio,
       techScore: tech.score,
       techSignal: tech.signal,
@@ -741,7 +795,7 @@ async function buildYahooBhavcopyFallback(
 
 export async function scanNextDayPicks(scope: ScanScope = "liquid"): Promise<NextDayScanResult> {
   const dataDate = getLastTradingDate();
-  return cached<NextDayScanResult>(`next_day_scan:v6:${scope}:${dataDate}`, SCAN_TTL, async () => {
+  return cached<NextDayScanResult>(`next_day_scan:v9:${scope}:${dataDate}`, SCAN_TTL, async () => {
     let bhavData: NSEBhavEntry[] = [];
     let fetchError: string | null = null;
     let dataSource: "nse" | "yahoo_fallback" = "nse";
@@ -817,10 +871,10 @@ export async function scanNextDayPicks(scope: ScanScope = "liquid"): Promise<Nex
       blockMap.get(d.symbol)!.push(d);
     }
 
-    // Pass 1: Score daily NSE closing/delivery/candle/institutional structure (no bogus market-wide median volume).
+    // Pass 1: Score daily NSE closing/delivery/candle/institutional structure (liquidity & price gated).
     const signals: StockSignal[] = [];
     for (const b of bhavData) {
-      if (!b.symbol || b.close <= 0 || b.close < 20) continue;
+      if (!b.symbol || b.close <= 0 || b.close < MIN_STOCK_PRICE_RS) continue;
       if (b.volume > 0 && b.volume * b.close < MIN_LIQUID_TURNOVER_RS) continue;
 
       const hasOHLC = b.open !== b.close || b.high !== b.close || b.low !== b.close;
@@ -879,11 +933,20 @@ export async function scanNextDayPicks(scope: ScanScope = "liquid"): Promise<Nex
       });
     }
 
-    // Pass 2: Historical + 20D Volume Surge + Graph Patterns + Technical Indicators on top daily candidates.
-    const historyCandidates = [...signals]
-      .filter(signal => Math.abs(signal.totalScore) >= 20)
-      .sort((a, b) => Math.abs(b.totalScore) - Math.abs(a.totalScore))
-      .slice(0, 50);
+    // Pass 2: Historical + 20D Volume Surge + Graph Patterns + Technical Indicators on balanced bullish & bearish top candidates.
+    const topBullCandidates = signals
+      .filter(s => s.totalScore >= 16)
+      .sort((a, b) => b.totalScore - a.totalScore)
+      .slice(0, 40);
+    const topBearCandidates = signals
+      .filter(s => s.totalScore <= -16)
+      .sort((a, b) => {
+        const aPri = Math.abs(a.totalScore) + (isFnoEligible(a.symbol) ? 10 : 0);
+        const bPri = Math.abs(b.totalScore) + (isFnoEligible(b.symbol) ? 10 : 0);
+        return bPri - aPri;
+      })
+      .slice(0, 40);
+    const historyCandidates = [...topBullCandidates, ...topBearCandidates];
 
     const diagnostics = {
       eligible_instruments: bhavData.length,
@@ -914,11 +977,11 @@ export async function scanNextDayPicks(scope: ScanScope = "liquid"): Promise<Nex
         signal.technicalSnapshot = res.snapshot;
         signal.historyConfirmed = res.confirmed;
 
-        // Regime nudge: mild tailwind/headwind so extreme regimes shape ranking
+        // Regime nudge: reward signals aligned with the broader trend without disqualifying valid counter-trend sector moves
         let regimeBias = 0;
         if (marketRegime) {
-          if (marketRegime.regime === "STRONG_BULL" || marketRegime.regime === "BULL") regimeBias = 4;
-          else if (marketRegime.regime === "STRONG_BEAR" || marketRegime.regime === "BEAR") regimeBias = -4;
+          if ((marketRegime.regime === "STRONG_BULL" || marketRegime.regime === "BULL") && signal.totalScore >= 0) regimeBias = 4;
+          else if ((marketRegime.regime === "STRONG_BEAR" || marketRegime.regime === "BEAR") && signal.totalScore < 0) regimeBias = -4;
         }
 
         signal.totalScore += volFactor.score + res.histScore + res.techScore + regimeBias;
@@ -963,15 +1026,20 @@ export async function scanNextDayPicks(scope: ScanScope = "liquid"): Promise<Nex
       });
     }
 
-    // Final publication gate
+    // Final publication gate (adjust score floor when NSE delivery/deals are unavailable on fallback)
+    const minScore = dataSource === "nse" ? 42 : 35;
     const bullish = signals
-      .filter(s => s.historyConfirmed && s.totalScore >= 45 && s.reasons.length >= 3)
+      .filter(s => s.historyConfirmed && s.totalScore >= minScore && s.reasons.length >= 3)
       .sort((a, b) => b.totalScore - a.totalScore)
       .slice(0, 20);
 
     const bearish = signals
-      .filter(s => s.historyConfirmed && s.totalScore <= -45 && s.reasons.length >= 3)
-      .sort((a, b) => a.totalScore - b.totalScore)
+      .filter(s => s.historyConfirmed && s.totalScore <= -minScore && s.reasons.length >= 3)
+      .sort((a, b) => {
+        const aRank = a.totalScore - (isFnoEligible(a.symbol) ? 6 : 0);
+        const bRank = b.totalScore - (isFnoEligible(b.symbol) ? 6 : 0);
+        return aRank - bRank;
+      })
       .slice(0, 20);
     diagnostics.bullish_picks = bullish.length;
     diagnostics.bearish_picks = bearish.length;

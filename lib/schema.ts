@@ -1,4 +1,4 @@
-import { batch, run } from "./db";
+import { all, batch, one, run } from "./db";
 
 const USER_TABLES = [
   "holdings", "portfolio_snapshots", "alerts", "alert_rules", "transactions",
@@ -28,6 +28,61 @@ async function assignOrphanedData() {
     } catch {
       // table may not exist yet
     }
+  }
+}
+
+async function migrateNextDayPredictionsCheck() {
+  try {
+    const row = await one<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'next_day_predictions'"
+    );
+    if (!row?.sql || row.sql.includes("partial_hit")) return;
+
+    await batch([
+      {
+        sql: `CREATE TABLE next_day_predictions_v2 (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          target_date TEXT NOT NULL,
+          data_from_date TEXT NOT NULL,
+          symbol TEXT NOT NULL,
+          direction TEXT NOT NULL CHECK(direction IN ('bullish', 'bearish')),
+          conviction TEXT NOT NULL DEFAULT 'medium',
+          entry_price REAL NOT NULL,
+          stop_loss_pct REAL NOT NULL,
+          target_pct REAL NOT NULL,
+          expected_mid_pct REAL NOT NULL DEFAULT 0,
+          confidence REAL NOT NULL DEFAULT 0,
+          model_source TEXT NOT NULL DEFAULT 'deterministic',
+          factors_json TEXT NOT NULL DEFAULT '{}',
+          status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'partial_hit', 'target_hit', 'sl_hit', 'win', 'loss', 'flat', 'ungraded')),
+          actual_open REAL,
+          actual_high REAL,
+          actual_low REAL,
+          actual_close REAL,
+          actual_return_pct REAL,
+          graded_at TEXT,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(target_date, symbol, direction)
+        )`,
+      },
+      {
+        sql: `INSERT INTO next_day_predictions_v2 (
+          id, target_date, data_from_date, symbol, direction, conviction,
+          entry_price, stop_loss_pct, target_pct, expected_mid_pct, confidence,
+          model_source, factors_json, status, actual_open, actual_high,
+          actual_low, actual_close, actual_return_pct, graded_at, created_at
+        ) SELECT
+          id, target_date, data_from_date, symbol, direction, conviction,
+          entry_price, stop_loss_pct, target_pct, expected_mid_pct, confidence,
+          model_source, factors_json, status, actual_open, actual_high,
+          actual_low, actual_close, actual_return_pct, graded_at, created_at
+        FROM next_day_predictions`,
+      },
+      { sql: "DROP TABLE next_day_predictions" },
+      { sql: "ALTER TABLE next_day_predictions_v2 RENAME TO next_day_predictions" },
+    ]);
+  } catch {
+    // non-fatal if table doesn't exist yet or already migrated
   }
 }
 
@@ -424,7 +479,7 @@ export function ensureTables(): Promise<void> {
           confidence REAL NOT NULL DEFAULT 0,
           model_source TEXT NOT NULL DEFAULT 'deterministic',
           factors_json TEXT NOT NULL DEFAULT '{}',
-          status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'target_hit', 'sl_hit', 'win', 'loss', 'flat', 'ungraded')),
+          status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'partial_hit', 'target_hit', 'sl_hit', 'win', 'loss', 'flat', 'ungraded')),
           actual_open REAL,
           actual_high REAL,
           actual_low REAL,
@@ -435,7 +490,23 @@ export function ensureTables(): Promise<void> {
           UNIQUE(target_date, symbol, direction)
         )`,
       },
-    ]).then(() => migrateUserIds()).then(() => assignOrphanedData()).then(() => undefined);
+      {
+        sql: `CREATE TABLE IF NOT EXISTS next_day_reports (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          target_date TEXT NOT NULL,
+          scope TEXT NOT NULL DEFAULT 'liquid',
+          data_from_date TEXT NOT NULL,
+          report_json TEXT NOT NULL,
+          locked INTEGER NOT NULL DEFAULT 1,
+          locked_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(target_date, scope)
+        )`,
+      },
+    ])
+      .then(() => migrateUserIds())
+      .then(() => assignOrphanedData())
+      .then(() => migrateNextDayPredictionsCheck())
+      .then(() => undefined);
     ensured.catch(() => { ensured = null; });
   }
   return ensured;

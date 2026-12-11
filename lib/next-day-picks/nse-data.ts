@@ -1,5 +1,7 @@
 import { cached } from "../cache";
 
+const NSE_HOME_URL = "https://www.nseindia.in";
+const NSE_ARCHIVE_ORIGIN = "https://nsearchives.nseindia.in";
 const NSE_HEADERS = {
   "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
   Accept: "application/json, text/plain, */*",
@@ -8,6 +10,16 @@ const NSE_HEADERS = {
   "Sec-Fetch-Mode": "cors",
   "Sec-Fetch-Site": "same-origin",
 };
+
+/**
+ * www.nseindia.com issues 301 redirects to www.nseindia.in, and standard fetch
+ * strips Cookie/Referer on cross-domain redirects, causing Akamai timeouts.
+ */
+export function normalizeNSEUrl(rawUrl: string): string {
+  return rawUrl
+    .replace(/^https:\/\/www\.nseindia\.com(?=\/|$)/i, NSE_HOME_URL)
+    .replace(/^https:\/\/nsearchives\.nseindia\.com(?=\/|$)/i, NSE_ARCHIVE_ORIGIN);
+}
 
 const DATA_TTL = 15 * 60 * 1000; // 15 min cache
 
@@ -131,15 +143,33 @@ export interface NSEMarketActivity {
   as_of_date: string;
 }
 
+export type NSECircuitGroup = "market_data" | "institutional" | "corporate";
+
 let _nseCookies: string = "";
 let _nseCookieTime: number = 0;
 let _cookiePromise: Promise<string> | null = null;
-let _nseBlockedUntil: number = 0;
+const _blockedUntilByGroup: Record<NSECircuitGroup, number> = {
+  market_data: 0,
+  institutional: 0,
+  corporate: 0,
+};
 const COOKIE_TTL = 2 * 60 * 1000;
-const NSE_BLOCK_COOLDOWN_MS = 5 * 60 * 1000;
+const NSE_BLOCK_COOLDOWN_MS = 90 * 1000;
 
-export function isNSECircuitOpen(): boolean {
-  return Date.now() < _nseBlockedUntil;
+export function getNSECircuitGroup(url: string): NSECircuitGroup {
+  if (/fiidiiTradeReact|snapshot-capital-market-largedeal/i.test(url)) return "institutional";
+  if (/corporate-share-holdings|\/corporate\/xbrl\//i.test(url)) return "corporate";
+  return "market_data";
+}
+
+export function isNSECircuitOpen(group: NSECircuitGroup = "market_data"): boolean {
+  return Date.now() < _blockedUntilByGroup[group];
+}
+
+export function resetNSECircuitForTests(): void {
+  _blockedUntilByGroup.market_data = 0;
+  _blockedUntilByGroup.institutional = 0;
+  _blockedUntilByGroup.corporate = 0;
 }
 
 async function getNSECookies(force = false): Promise<string> {
@@ -151,7 +181,7 @@ async function getNSECookies(force = false): Promise<string> {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 7000);
-      const sessionRes = await fetch("https://www.nseindia.com", {
+      const sessionRes = await fetch(NSE_HOME_URL, {
         headers: {
           ...NSE_HEADERS,
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -195,8 +225,10 @@ async function getNSECookies(force = false): Promise<string> {
 }
 
 export async function nseFetch(url: string, retries = 1): Promise<any> {
-  if (Date.now() < _nseBlockedUntil) {
-    throw new Error("NSE temporarily bypassed after recent timeout/block");
+  const targetUrl = normalizeNSEUrl(url);
+  const group = getNSECircuitGroup(targetUrl);
+  if (Date.now() < _blockedUntilByGroup[group]) {
+    throw new Error(`NSE ${group} temporarily bypassed after recent timeout/block`);
   }
 
   let lastErr: Error | null = null;
@@ -208,11 +240,11 @@ export async function nseFetch(url: string, retries = 1): Promise<any> {
       const cookies = await getNSECookies(attempt > 0);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 7000);
-      const res = await fetch(url, {
+      const res = await fetch(targetUrl, {
         headers: {
           ...NSE_HEADERS,
           Cookie: cookies,
-          Referer: "https://www.nseindia.com/",
+          Referer: `${NSE_HOME_URL}/`,
         },
         signal: controller.signal,
       });
@@ -224,24 +256,28 @@ export async function nseFetch(url: string, retries = 1): Promise<any> {
         lastErr = new Error(`NSE API ${res.status}: auth failed on attempt ${attempt + 1}`);
         continue;
       }
-      if (!res.ok) throw new Error(`NSE API ${res.status}: ${url}`);
+      if (!res.ok) throw new Error(`NSE API ${res.status}: ${targetUrl}`);
       const json = await res.json();
-      if (json && typeof json === "object") return json;
+      if (json && typeof json === "object") {
+        _blockedUntilByGroup[group] = 0;
+        return json;
+      }
       throw new Error("NSE returned invalid JSON");
     } catch (e: any) {
       lastErr = e;
       if (e?.name === "AbortError" || /abort|timed out|403|401/i.test(String(e?.message || ""))) {
         if (attempt === retries) {
-          _nseBlockedUntil = Date.now() + NSE_BLOCK_COOLDOWN_MS;
+          _blockedUntilByGroup[group] = Date.now() + NSE_BLOCK_COOLDOWN_MS;
         }
       }
     }
   }
-  throw lastErr || new Error(`NSE fetch failed: ${url}`);
+  throw lastErr || new Error(`NSE fetch failed: ${targetUrl}`);
 }
 
 /** Fetch an NSE endpoint/archive that returns XML or another text payload. */
 export async function nseFetchText(url: string, retries = 3): Promise<string> {
+  const targetUrl = normalizeNSEUrl(url);
   let lastErr: Error | null = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -249,8 +285,8 @@ export async function nseFetchText(url: string, retries = 3): Promise<string> {
       const cookies = await getNSECookies(attempt > 0);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 20000);
-      const res = await fetch(url, {
-        headers: { ...NSE_HEADERS, Cookie: cookies, Referer: "https://www.nseindia.com/" },
+      const res = await fetch(targetUrl, {
+        headers: { ...NSE_HEADERS, Cookie: cookies, Referer: `${NSE_HOME_URL}/` },
         signal: controller.signal,
       });
       clearTimeout(timer);
@@ -263,19 +299,19 @@ export async function nseFetchText(url: string, retries = 3): Promise<string> {
       // A missing XBRL archive is permanent for that filing; retrying it four
       // times only slows ticker analysis and floods the dev log.
       if (res.status === 400 || res.status === 404 || res.status === 410) {
-        throw new Error(`NSE archive ${res.status}: ${url}`);
+        throw new Error(`NSE archive ${res.status}: ${targetUrl}`);
       }
-      if (!res.ok) throw new Error(`NSE archive ${res.status}: ${url}`);
+      if (!res.ok) throw new Error(`NSE archive ${res.status}: ${targetUrl}`);
       const text = await res.text();
       if (text.trim()) return text;
       throw new Error("NSE returned an empty text payload");
     } catch (e: any) {
       lastErr = e;
       if (/^NSE archive (400|404|410):/.test(String(e?.message || ""))) throw e;
-      console.warn(`NSE text fetch attempt ${attempt + 1}/${retries + 1} failed for ${url}:`, e.message);
+      console.warn(`NSE text fetch attempt ${attempt + 1}/${retries + 1} failed for ${targetUrl}:`, e.message);
     }
   }
-  throw lastErr || new Error(`NSE text fetch failed after ${retries + 1} attempts: ${url}`);
+  throw lastErr || new Error(`NSE text fetch failed after ${retries + 1} attempts: ${targetUrl}`);
 }
 
 function isEligibleSymbol(symbol: string, series: string): boolean {
@@ -288,20 +324,34 @@ function isEligibleSymbol(symbol: string, series: string): boolean {
   return true;
 }
 
+function parseNseNumber(v: unknown): number {
+  if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+  if (v == null) return 0;
+  const raw = String(v).replace(/,/g, "").trim().toUpperCase();
+  if (!raw || raw === "-" || raw === "NA") return 0;
+  const crMatch = raw.match(/^(-?\d+(?:\.\d+)?)\s*(?:CR|CRORES?)$/);
+  if (crMatch) return parseFloat(crMatch[1]!) * 10_000_000;
+  const lakhMatch = raw.match(/^(-?\d+(?:\.\d+)?)\s*(?:L|LAC|LACS|LAKHS?)$/);
+  if (lakhMatch) return parseFloat(lakhMatch[1]!) * 100_000;
+  const n = parseFloat(raw);
+  return Number.isFinite(n) ? n : 0;
+}
+
 function mapToEntry(d: any): NSEBhavEntry | null {
   const symbol = d.symbol || d.metadata?.symbol;
   const series = String(d.series || d.metadata?.series || "EQ").toUpperCase();
   if (!symbol || !isEligibleSymbol(String(symbol), series)) return null;
-  const close = d.lastPrice || d.close || d.ltp || d.iep || 0;
+  const close = parseNseNumber(d.lastPrice ?? d.close ?? d.ltp ?? d.iep);
   if (!close || close <= 0) return null;
-  const pctChange = d.pChange || d.perChange || 0;
-  let prevClose = d.previousClose || d.prevClose || 0;
+  const pctChange = parseNseNumber(d.pChange ?? d.perChange);
+  let prevClose = parseNseNumber(d.previousClose ?? d.prevClose);
   if (!prevClose && pctChange && close) {
     prevClose = close / (1 + pctChange / 100);
   }
-  const open = d.open || close;
-  const high = d.dayHigh || d.high || close;
-  const low = d.dayLow || d.low || close;
+  const open = parseNseNumber(d.open) || close;
+  const high = parseNseNumber(d.dayHigh ?? d.high) || close;
+  const low = parseNseNumber(d.dayLow ?? d.low) || close;
+  const change = parseNseNumber(d.change ?? d.netPrice) || (prevClose ? close - prevClose : 0);
   return {
     symbol,
     series,
@@ -310,11 +360,11 @@ function mapToEntry(d: any): NSEBhavEntry | null {
     low,
     close,
     prevClose,
-    change: d.change || d.netPrice || (prevClose ? close - prevClose : 0),
+    change,
     changePct: pctChange || (prevClose ? ((close - prevClose) / prevClose) * 100 : 0),
-    volume: d.totalTradedVolume || d.quantityTraded || 0,
-    value: d.totalTradedValue || 0,
-    totalTrades: d.totalTrades || 0,
+    volume: parseNseNumber(d.totalTradedVolume ?? d.quantityTraded),
+    value: parseNseNumber(d.totalTradedValue),
+    totalTrades: parseNseNumber(d.totalTrades),
   };
 }
 
@@ -402,7 +452,7 @@ async function fetchArchiveBhavdata(dateIso: string): Promise<{
   return cached(`nse_archive_bhav:${dateIso}`, DATA_TTL, async () => {
     const [yyyy, mm, dd] = dateIso.split("-");
     if (!yyyy || !mm || !dd) return null;
-    const url = `https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_${dd}${mm}${yyyy}.csv`;
+    const url = `${NSE_ARCHIVE_ORIGIN}/products/content/sec_bhavdata_full_${dd}${mm}${yyyy}.csv`;
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 7000);
@@ -410,7 +460,7 @@ async function fetchArchiveBhavdata(dateIso: string): Promise<{
         headers: {
           "User-Agent": NSE_HEADERS["User-Agent"],
           Accept: "text/csv,text/plain,*/*",
-          Referer: "https://www.nseindia.com/",
+          Referer: `${NSE_HOME_URL}/`,
         },
         signal: controller.signal,
       });
@@ -431,7 +481,7 @@ export async function fetchAllNSEEquityList(): Promise<string[]> {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch("https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv", {
+      const res = await fetch(`${NSE_ARCHIVE_ORIGIN}/content/equities/EQUITY_L.csv`, {
         headers: {
           "User-Agent": NSE_HEADERS["User-Agent"],
           Accept: "text/csv,text/plain,*/*",
@@ -488,7 +538,7 @@ export async function fetchBhavcopy(): Promise<NSEBhavEntry[]> {
 
     // Strategy 1: Pre-open covers the broad equity market (IEP / indicative prices)
     try {
-      const eqJson = await nseFetch("https://www.nseindia.com/api/market-data-pre-open?key=ALL");
+      const eqJson = await nseFetch(`${NSE_HOME_URL}/api/market-data-pre-open?key=ALL`);
       const eqData: any[] = eqJson.data || [];
       addEntries(eqData.map((d: any) => ({ ...d.metadata, ...(d.detail || {}) })), false);
     } catch (e: any) {
@@ -498,8 +548,8 @@ export async function fetchBhavcopy(): Promise<NSEBhavEntry[]> {
     // Strategies 2-4 provide full-day OHLCV and traded volume — overwrite pre-open entries.
     try {
       const [gJson, lJson] = await Promise.all([
-        nseFetch("https://www.nseindia.com/api/live-analysis-variations?index=gainers").catch(() => ({ data: [] })),
-        nseFetch("https://www.nseindia.com/api/live-analysis-variations?index=losers").catch(() => ({ data: [] })),
+        nseFetch(`${NSE_HOME_URL}/api/live-analysis-variations?index=gainers`).catch(() => ({ data: [] })),
+        nseFetch(`${NSE_HOME_URL}/api/live-analysis-variations?index=losers`).catch(() => ({ data: [] })),
       ]);
       addEntries(gJson.NIFTY?.data || gJson.data || [], true);
       addEntries(lJson.NIFTY?.data || lJson.data || [], true);
@@ -508,14 +558,14 @@ export async function fetchBhavcopy(): Promise<NSEBhavEntry[]> {
     }
 
     try {
-      const activeJson = await nseFetch("https://www.nseindia.com/api/live-analysis-most-active-securities?index=volume");
+      const activeJson = await nseFetch(`${NSE_HOME_URL}/api/live-analysis-most-active-securities?index=volume`);
       addEntries(activeJson.data || [], true);
     } catch (e: any) {
       console.warn("Most active fetch failed:", e.message);
     }
 
     try {
-      const activeValJson = await nseFetch("https://www.nseindia.com/api/live-analysis-most-active-securities?index=value");
+      const activeValJson = await nseFetch(`${NSE_HOME_URL}/api/live-analysis-most-active-securities?index=value`);
       addEntries(activeValJson.data || [], true);
     } catch (e: any) {
       console.warn("Most active value fetch failed:", e.message);
@@ -544,7 +594,7 @@ export async function fetchDeliveryData(): Promise<NSEDeliveryEntry[]> {
 
     try {
       // Pre-open data includes delivery info in metadata
-      const json = await nseFetch("https://www.nseindia.com/api/market-data-pre-open?key=ALL");
+      const json = await nseFetch(`${NSE_HOME_URL}/api/market-data-pre-open?key=ALL`);
       const data: any[] = json.data || [];
 
       return data
@@ -561,16 +611,52 @@ export async function fetchDeliveryData(): Promise<NSEDeliveryEntry[]> {
   });
 }
 
+async function persistInstitutionalSnapshot(key: string, payload: unknown): Promise<void> {
+  if (!process.env.TURSO_DATABASE_URL) return;
+  try {
+    const { run } = await import("../db");
+    await run(
+      `CREATE TABLE IF NOT EXISTS institutional_cache (
+        cache_key TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+      )`
+    );
+    await run(
+      `INSERT INTO institutional_cache (cache_key, payload, updated_at)
+       VALUES (?, ?, datetime('now'))
+       ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, updated_at = datetime('now')`,
+      [key, JSON.stringify(payload)]
+    );
+  } catch {
+    // non-fatal DB fallback cache write
+  }
+}
+
+async function readInstitutionalSnapshot<T>(key: string): Promise<T | null> {
+  if (!process.env.TURSO_DATABASE_URL) return null;
+  try {
+    const { one } = await import("../db");
+    const row = await one<{ payload: string }>(
+      "SELECT payload FROM institutional_cache WHERE cache_key = ?",
+      [key]
+    );
+    return row?.payload ? (JSON.parse(row.payload) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Fetch bulk deals from NSE
  */
 export async function fetchBulkDeals(): Promise<NSEBulkDeal[]> {
   return cached<NSEBulkDeal[]>("nse_bulk_deals_v2", DATA_TTL, async () => {
     try {
-      const json = await nseFetch("https://www.nseindia.com/api/snapshot-capital-market-largedeal");
+      const json = await nseFetch(`${NSE_HOME_URL}/api/snapshot-capital-market-largedeal`);
       const data: any[] = json.BULK_DEALS_DATA || json.data || [];
 
-      return data.map((d: any) => ({
+      const deals = data.map((d: any) => ({
         symbol: d.symbol || d.SYMBOL || "",
         clientName: d.clientName || d.CLIENT_NAME || "",
         tradeType: (d.buySell || d.BUY_SELL || "").toUpperCase().startsWith("B") ? "BUY" as const : "SELL" as const,
@@ -578,8 +664,10 @@ export async function fetchBulkDeals(): Promise<NSEBulkDeal[]> {
         price: parseFloat(d.tradePrice || d.TRADE_PRICE || d.watp || d.WATP ||  "0") || 0,
         date: d.dealDate || d.DEAL_DATE || d.date || "",
       })).filter(d => d.symbol);
+      if (deals.length > 0) void persistInstitutionalSnapshot("nse_bulk_deals_latest", deals);
+      return deals;
     } catch {
-      return [];
+      return (await readInstitutionalSnapshot<NSEBulkDeal[]>("nse_bulk_deals_latest")) ?? [];
     }
   });
 }
@@ -590,10 +678,10 @@ export async function fetchBulkDeals(): Promise<NSEBulkDeal[]> {
 export async function fetchBlockDeals(): Promise<NSEBlockDeal[]> {
   return cached<NSEBlockDeal[]>("nse_block_deals_v2", DATA_TTL, async () => {
     try {
-      const json = await nseFetch("https://www.nseindia.com/api/snapshot-capital-market-largedeal");
+      const json = await nseFetch(`${NSE_HOME_URL}/api/snapshot-capital-market-largedeal`);
       const data: any[] = json.BLOCK_DEALS_DATA || [];
 
-      return data.map((d: any) => ({
+      const deals = data.map((d: any) => ({
         symbol: d.symbol || d.SYMBOL || "",
         clientName: d.clientName || d.CLIENT_NAME || "",
         tradeType: (d.buySell || d.BUY_SELL || "").toUpperCase().startsWith("B") ? "BUY" as const : "SELL" as const,
@@ -601,8 +689,10 @@ export async function fetchBlockDeals(): Promise<NSEBlockDeal[]> {
         price: parseFloat(d.tradePrice || d.TRADE_PRICE || d.watp || d.WATP ||  "0") || 0,
         date: d.dealDate || d.DEAL_DATE || d.date || "",
       })).filter(d => d.symbol);
+      if (deals.length > 0) void persistInstitutionalSnapshot("nse_block_deals_latest", deals);
+      return deals;
     } catch {
-      return [];
+      return (await readInstitutionalSnapshot<NSEBlockDeal[]>("nse_block_deals_latest")) ?? [];
     }
   });
 }
@@ -613,7 +703,7 @@ export async function fetchBlockDeals(): Promise<NSEBlockDeal[]> {
 export async function fetchFIIDIIActivity(): Promise<NSEMarketActivity | null> {
   return cached<NSEMarketActivity | null>("nse_fii_dii_v2", DATA_TTL, async () => {
     try {
-      const json = await nseFetch("https://www.nseindia.com/api/fiidiiTradeReact");
+      const json = await nseFetch(`${NSE_HOME_URL}/api/fiidiiTradeReact`);
       const rows: any[] = Array.isArray(json)
         ? json
         : Array.isArray(json?.data)
@@ -621,7 +711,9 @@ export async function fetchFIIDIIActivity(): Promise<NSEMarketActivity | null> {
           : Array.isArray(json?.FIIDII_DATA)
             ? json.FIIDII_DATA
             : [];
-      if (!rows.length) return null;
+      if (!rows.length) {
+        return await readInstitutionalSnapshot<NSEMarketActivity>("nse_fii_dii_latest");
+      }
 
       let fii_buy = 0, fii_sell = 0, dii_buy = 0, dii_sell = 0;
       const dates: string[] = [];
@@ -640,13 +732,17 @@ export async function fetchFIIDIIActivity(): Promise<NSEMarketActivity | null> {
         }
       }
 
-      return {
+      const activity: NSEMarketActivity = {
         fii_buy, fii_sell, fii_net: fii_buy - fii_sell,
         dii_buy, dii_sell, dii_net: dii_buy - dii_sell,
         as_of_date: dates[0] || getLastTradingDate(),
       };
+      if (fii_buy + fii_sell + dii_buy + dii_sell > 0) {
+        void persistInstitutionalSnapshot("nse_fii_dii_latest", activity);
+      }
+      return activity;
     } catch {
-      return null;
+      return await readInstitutionalSnapshot<NSEMarketActivity>("nse_fii_dii_latest");
     }
   });
 }
@@ -657,24 +753,24 @@ export async function fetchFIIDIIActivity(): Promise<NSEMarketActivity | null> {
 export async function fetchMostActive(): Promise<NSEBhavEntry[]> {
   return cached<NSEBhavEntry[]>("nse_most_active", DATA_TTL, async () => {
     try {
-      const json = await nseFetch("https://www.nseindia.com/api/live-analysis-most-active-securities?index=volume");
+      const json = await nseFetch(`${NSE_HOME_URL}/api/live-analysis-most-active-securities?index=volume`);
       const data: any[] = json.data || [];
       return data
         .filter((d: any) => d.symbol)
         .slice(0, 30)
-        .map((d: any) => ({
+        .map((d: any): NSEBhavEntry => ({
           symbol: d.symbol,
           series: "EQ",
-          open: d.open || 0,
-          high: d.dayHigh || 0,
-          low: d.dayLow || 0,
-          close: d.lastPrice || 0,
-          prevClose: d.previousClose || 0,
-          change: d.change || 0,
-          changePct: d.pChange || 0,
-          volume: d.totalTradedVolume || d.quantityTraded || 0,
-          value: d.totalTradedValue || 0,
-          totalTrades: 0,
+          open: parseNseNumber(d.open),
+          high: parseNseNumber(d.dayHigh),
+          low: parseNseNumber(d.dayLow),
+          close: parseNseNumber(d.lastPrice),
+          prevClose: parseNseNumber(d.previousClose),
+          change: parseNseNumber(d.change),
+          changePct: parseNseNumber(d.pChange),
+          volume: parseNseNumber(d.totalTradedVolume ?? d.quantityTraded),
+          value: parseNseNumber(d.totalTradedValue),
+          totalTrades: parseNseNumber(d.totalTrades),
         }));
     } catch {
       return [];
@@ -689,22 +785,22 @@ export async function fetchGainersLosers(): Promise<{ gainers: NSEBhavEntry[]; l
   return cached<{ gainers: NSEBhavEntry[]; losers: NSEBhavEntry[] }>("nse_gainers_losers", DATA_TTL, async () => {
     try {
       const [gJson, lJson] = await Promise.all([
-        nseFetch("https://www.nseindia.com/api/live-analysis-variations?index=gainers"),
-        nseFetch("https://www.nseindia.com/api/live-analysis-variations?index=losers"),
+        nseFetch(`${NSE_HOME_URL}/api/live-analysis-variations?index=gainers`),
+        nseFetch(`${NSE_HOME_URL}/api/live-analysis-variations?index=losers`),
       ]);
 
       const mapEntry = (d: any): NSEBhavEntry => ({
         symbol: d.symbol,
         series: "EQ",
-        open: d.open || 0,
-        high: d.dayHigh || 0,
-        low: d.dayLow || 0,
-        close: d.lastPrice || d.ltp || 0,
-        prevClose: d.previousClose || 0,
-        change: d.netPrice || d.change || 0,
-        changePct: d.perChange || d.pChange || 0,
-        volume: d.totalTradedVolume || 0,
-        value: d.totalTradedValue || 0,
+        open: parseNseNumber(d.open),
+        high: parseNseNumber(d.dayHigh),
+        low: parseNseNumber(d.dayLow),
+        close: parseNseNumber(d.lastPrice ?? d.ltp),
+        prevClose: parseNseNumber(d.previousClose),
+        change: parseNseNumber(d.netPrice ?? d.change),
+        changePct: parseNseNumber(d.perChange ?? d.pChange),
+        volume: parseNseNumber(d.totalTradedVolume ?? d.quantityTraded),
+        value: parseNseNumber(d.totalTradedValue),
         totalTrades: 0,
       });
 

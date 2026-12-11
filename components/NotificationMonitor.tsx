@@ -33,6 +33,7 @@ const MAX_SEEN = 200;
 
 export const APP_NOTIFY_EVENT = "stock-advisor:notify";
 export const ALERTS_UPDATED_EVENT = "stock-advisor:alerts-updated";
+export const TRIGGER_NOTIFY_CHECK_EVENT = "stock-advisor:trigger-notify-check";
 
 export function emitAppNotification(notification: AppNotificationEvent): void {
   if (typeof window === "undefined") return;
@@ -130,7 +131,12 @@ export default function NotificationMonitor() {
     saveSeenIds(seenIds.current);
 
     const href = n.href || `/stock/${encodeURIComponent(n.ticker)}`;
-    if (n.priority === "critical" || n.priority === "high" || n.type === "scan_complete") {
+    if (
+      n.priority === "critical" ||
+      n.priority === "high" ||
+      n.type === "scan_complete" ||
+      n.type === "buy_signal"
+    ) {
       sendBrowserNotification(n.title, n.message, href, n.id);
     }
     addToast(n);
@@ -158,15 +164,22 @@ export default function NotificationMonitor() {
     } catch {}
   }, [isApproved, deliverNotification]);
 
-  // Listen for instant in-app events (e.g. background Swing/Short scan completion)
+  // Listen for instant in-app events (e.g. background Swing/Short scan completion or manual trigger)
   useEffect(() => {
     const handler = (ev: Event) => {
       const detail = (ev as CustomEvent<AppNotificationEvent>).detail;
       if (detail) deliverNotification(detail, detail.type === "scan_complete");
     };
+    const triggerHandler = () => {
+      checkNotifications();
+    };
     window.addEventListener(APP_NOTIFY_EVENT, handler);
-    return () => window.removeEventListener(APP_NOTIFY_EVENT, handler);
-  }, [deliverNotification]);
+    window.addEventListener(TRIGGER_NOTIFY_CHECK_EVENT, triggerHandler);
+    return () => {
+      window.removeEventListener(APP_NOTIFY_EVENT, handler);
+      window.removeEventListener(TRIGGER_NOTIFY_CHECK_EVENT, triggerHandler);
+    };
+  }, [deliverNotification, checkNotifications]);
 
   useEffect(() => {
     if (isApproved && permissionState === "default") {
@@ -177,7 +190,7 @@ export default function NotificationMonitor() {
 
   useEffect(() => {
     if (!isApproved) return;
-    const initialTimer = setTimeout(checkNotifications, 30_000);
+    const initialTimer = setTimeout(checkNotifications, 4_000);
     intervalRef.current = setInterval(checkNotifications, CHECK_INTERVAL);
     return () => {
       clearTimeout(initialTimer);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { ChatMessage } from "@/app/chat/page";
+import type { ChatMessage } from "@/components/hubs/ai/QuickChatView";
 import MessageActions from "./MessageActions";
 import StockCard from "./StockCard";
 import ComparisonCard from "./ComparisonCard";

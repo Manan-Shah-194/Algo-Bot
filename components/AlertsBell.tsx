@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
+import Link from "next/link";
 import { useStreamingSocket, type StreamMessage } from "@/hooks/useStreamingSocket";
+import { TRIGGER_NOTIFY_CHECK_EVENT } from "./NotificationMonitor";
+import { parseTimestampMs, timeAgo } from "@/lib/format";
 
 interface Alert {
   id: number;
@@ -22,21 +25,12 @@ interface LiveAlert {
   read: boolean;
 }
 
-function timeAgo(dateStr: string | number): string {
-  const ms = typeof dateStr === "number" ? dateStr : new Date(dateStr + "Z").getTime();
-  const mins = Math.floor((Date.now() - ms) / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
-
 export default function AlertsBell() {
   const [dbAlerts, setDbAlerts] = useState<Alert[]>([]);
   const [liveAlerts, setLiveAlerts] = useState<LiveAlert[]>([]);
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
+  const [checking, setChecking] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const [holdingTickers, setHoldingTickers] = useState<string[]>([]);
 
@@ -115,6 +109,22 @@ export default function AlertsBell() {
     setLiveAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
   }
 
+  async function checkSignalsNow() {
+    setChecking(true);
+    window.dispatchEvent(new CustomEvent(TRIGGER_NOTIFY_CHECK_EVENT));
+    setTimeout(async () => {
+      try {
+        const res = await fetch("/api/alerts");
+        if (res.ok) {
+          const data = await res.json();
+          setDbAlerts(data.alerts || []);
+          setUnread(data.unread || 0);
+        }
+      } catch {}
+      setChecking(false);
+    }, 1500);
+  }
+
   // Merge live + DB alerts, sorted by time
   const allAlerts = [
     ...liveAlerts.map((a) => ({
@@ -129,7 +139,7 @@ export default function AlertsBell() {
       id: String(a.id),
       ticker: a.ticker,
       message: a.message,
-      time: new Date(a.created_at + "Z").getTime(),
+      time: parseTimestampMs(a.created_at),
       read: !!a.read,
       isLive: false,
     })),
@@ -154,18 +164,27 @@ export default function AlertsBell() {
 
       {open && (
         <div className="absolute right-0 top-full mt-1 w-80 max-w-[calc(100vw-2rem)] z-50 bg-white dark:bg-navy-900 rounded-lg border border-slate-200 dark:border-navy-600 shadow-cardhover overflow-hidden">
-          <div className="flex items-center justify-between px-3 py-2 border-b border-slate-100 dark:border-navy-700">
+          <div className="flex items-center justify-between px-3 py-2 border-b border-slate-100 dark:border-navy-700 gap-2">
             <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wide">Alerts</span>
-            {unread > 0 && (
-              <button onClick={markAllRead} className="text-xs text-navy-600 dark:text-gold-400 hover:underline">
-                Mark all read
+            <div className="flex items-center gap-2.5">
+              <button
+                onClick={checkSignalsNow}
+                disabled={checking}
+                className="text-xs text-accent-500 dark:text-accent-400 hover:underline disabled:opacity-50"
+              >
+                {checking ? "Checking…" : "Check Signals"}
               </button>
-            )}
+              {unread > 0 && (
+                <button onClick={markAllRead} className="text-xs text-navy-600 dark:text-gold-400 hover:underline">
+                  Mark all read
+                </button>
+              )}
+            </div>
           </div>
           <div className="max-h-80 overflow-y-auto">
             {allAlerts.length === 0 ? (
               <p className="px-3 py-6 text-sm text-slate-400 text-center">
-                No alerts yet. You&apos;ll see one here when a stock&apos;s Buy/Hold/Sell signal changes.
+                No alerts yet. Click &quot;Check Signals&quot; to scan holdings, watchlist, and Tomorrow&apos;s Picks.
               </p>
             ) : (
               allAlerts.map((a) => (
@@ -186,6 +205,11 @@ export default function AlertsBell() {
                 </a>
               ))
             )}
+          </div>
+          <div className="px-3 py-2 border-t border-slate-100 dark:border-navy-700 bg-slate-50 dark:bg-navy-800/50 text-center">
+            <Link href="/alerts" onClick={() => setOpen(false)} className="text-xs text-accent-500 dark:text-accent-400 hover:underline">
+              Manage Rules &amp; Full Feed →
+            </Link>
           </div>
         </div>
       )}

@@ -1,6 +1,7 @@
 import { all, one, run } from "./db";
 import { ensureTables } from "./schema";
 import { sendTelegram } from "./telegram";
+import { isValidStock } from "./universe";
 import type { Recommendation } from "./types";
 
 export interface Alert {
@@ -68,7 +69,23 @@ export async function getAlerts(limit = 50, userId?: string): Promise<{ alerts: 
   ).catch(() => [] as { ticker: string }[]);
 
   let alerts: Alert[];
-  if (relevantTickers.length > 0) {
+  if (userId) {
+    if (relevantTickers.length > 0) {
+      const placeholders = relevantTickers.map(() => "?").join(",");
+      const tickers = relevantTickers.map(r => r.ticker);
+      alerts = await all<Alert>(
+        `SELECT * FROM alerts
+         WHERE user_id = ? OR (user_id IS NULL AND ticker IN (${placeholders}))
+         ORDER BY id DESC LIMIT ?`,
+        [userId, ...tickers, limit]
+      );
+    } else {
+      alerts = await all<Alert>(
+        "SELECT * FROM alerts WHERE user_id = ? OR user_id IS NULL ORDER BY id DESC LIMIT ?",
+        [userId, limit]
+      );
+    }
+  } else if (relevantTickers.length > 0) {
     const placeholders = relevantTickers.map(() => "?").join(",");
     const tickers = relevantTickers.map(r => r.ticker);
     alerts = await all<Alert>(
@@ -82,15 +99,25 @@ export async function getAlerts(limit = 50, userId?: string): Promise<{ alerts: 
     );
   }
 
-  const unreadCount = alerts.filter(a => !a.read).length;
-  return { alerts, unread: unreadCount };
+  const cleanedAlerts = alerts.filter(a => isValidStock(a.ticker));
+  const unreadCount = cleanedAlerts.filter(a => !a.read).length;
+  return { alerts: cleanedAlerts, unread: unreadCount };
 }
 
 export async function markAllRead(userId?: string): Promise<void> {
   await ensureTables();
   if (userId) {
-    await run("UPDATE alerts SET read = 1 WHERE read = 0 AND user_id = ?", [userId]);
+    await run("UPDATE alerts SET read = 1 WHERE read = 0 AND (user_id = ? OR user_id IS NULL)", [userId]);
   } else {
     await run("UPDATE alerts SET read = 1 WHERE read = 0");
+  }
+}
+
+export async function markAlertReadById(alertId: number, userId?: string): Promise<void> {
+  await ensureTables();
+  if (userId) {
+    await run("UPDATE alerts SET read = 1 WHERE id = ? AND (user_id = ? OR user_id IS NULL)", [alertId, userId]);
+  } else {
+    await run("UPDATE alerts SET read = 1 WHERE id = ?", [alertId]);
   }
 }

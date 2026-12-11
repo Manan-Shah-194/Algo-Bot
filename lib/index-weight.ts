@@ -1,9 +1,6 @@
-import { cached, getCached } from "./cache";
 import {
   generateAINextDayPicks,
-  getLastTradingDate,
-  getTargetDate,
-  type AINextDayReport,
+  getLockedAINextDayPicks,
 } from "./next-day-picks";
 
 const UA =
@@ -277,12 +274,9 @@ function applyKnownWeights(constituents: IndexConstituent[], index: string) {
 }
 
 export async function getTomorrowPrediction(indexData: IndexWeightData): Promise<TomorrowPrediction> {
-  const dataDate = getLastTradingDate();
-  const targetDate = getTargetDate();
-
-  // Reuse the latest cached all_nse report if the user just ran a deep scan, else generate/load the unified report
-  const cachedAllNse = getCached<AINextDayReport>(`ai_next_day_picks:v6:all_nse:${dataDate}:${targetDate}`);
-  const report = cachedAllNse ?? (await generateAINextDayPicks("liquid"));
+  // Always align with the locked All-NSE Tomorrow's Picks report used across Home, /next-day-picks, and Alerts
+  const locked = await getLockedAINextDayPicks("all_nse");
+  const report = locked.report ?? (await generateAINextDayPicks("all_nse"));
 
   const nameMap = new Map(indexData.constituents.map(c => [c.symbol.toUpperCase(), c.name]));
   const confScore = (conv: string) => (conv === "high" ? 82 : conv === "medium" ? 65 : 48);

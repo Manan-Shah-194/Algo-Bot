@@ -26,10 +26,12 @@ interface AccuracyStats {
   total_predictions: number;
   graded_count: number;
   pending_count: number;
+  active_count?: number;
   wins: number;
   losses: number;
   flat_count: number;
   target_hits: number;
+  partial_hits?: number;
   sl_hits: number;
   win_rate_pct: number | null;
   avg_return_pct: number | null;
@@ -60,6 +62,11 @@ interface AINextDayPick {
     volume_surge: number;
     atr_pct: number | null;
   };
+  live_status?: string;
+  live_price?: number | null;
+  live_return_pct?: number | null;
+  day_high?: number | null;
+  day_low?: number | null;
 }
 
 interface MarketRegime {
@@ -91,6 +98,10 @@ interface AINextDayReport {
   target_date: string;
   data_from_date: string;
   data_source?: "nse" | "yahoo_fallback";
+  scope?: ScanScope;
+  locked?: boolean;
+  locked_at?: string;
+  pending_next_scan_note?: string;
   market_outlook: string;
   market_breadth: { advances: number; declines: number; unchanged: number };
   market_regime?: MarketRegime | null;
@@ -133,10 +144,28 @@ const CONVICTION_CONFIG = {
 
 function statusBadge(status: string): string {
   if (status === "target_hit" || status === "win") return "bg-green-500/15 text-green-400 border-green-500/30";
+  if (status === "partial_hit") return "bg-cyan-500/15 text-cyan-400 border-cyan-500/30";
   if (status === "sl_hit" || status === "loss") return "bg-red-500/15 text-red-400 border-red-500/30";
+  if (status === "active") return "bg-indigo-500/15 text-indigo-400 border-indigo-500/30";
   if (status === "pending") return "bg-amber-500/15 text-amber-400 border-amber-500/30";
   return "bg-slate-500/15 text-slate-400 border-slate-500/30";
 }
+
+function formatLiveStatusLabel(pick: AINextDayPick): string | null {
+  const s = pick.live_status;
+  if (!s) return null;
+  const retStr = pick.live_return_pct != null ? ` (${pick.live_return_pct >= 0 ? "+" : ""}${pick.live_return_pct}%)` : "";
+  if (s === "target_hit") return `TARGET HIT${retStr}`;
+  if (s === "partial_hit") return `PARTIAL HIT${retStr}`;
+  if (s === "sl_hit") return `SL HIT${retStr}`;
+  if (s === "active") return `LIVE${retStr}${pick.live_price ? ` · ₹${pick.live_price}` : ""}`;
+  if (s === "win") return `CLOSED WIN${retStr}`;
+  if (s === "loss") return `CLOSED LOSS${retStr}`;
+  if (s === "pending") return "PENDING OPEN";
+  return s.replaceAll("_", " ").toUpperCase();
+}
+
+type ScanScope = "liquid" | "all_nse";
 
 export default function NextDayPicksPage() {
   const [report, setReport] = useState<AINextDayReport | null>(null);
@@ -145,17 +174,29 @@ export default function NextDayPicksPage() {
   const [expandedPick, setExpandedPick] = useState<string | null>(null);
   const [tab, setTab] = useState<"bullish" | "bearish">("bullish");
   const [showLedger, setShowLedger] = useState(false);
-  const [scope, setScope] = useState<"liquid" | "all_nse">("liquid");
+  const [scope, setScope] = useState<ScanScope>("all_nse");
 
   useEffect(() => {
-    loadReport(scope);
+    loadReport(scope, false, false);
   }, [scope]);
 
-  async function loadReport(selectedScope: "liquid" | "all_nse" = scope) {
+  async function loadReport(selectedScope: ScanScope = scope, forceRescan = false, statusOnly = false) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/next-day-picks?mode=ai&scope=${selectedScope}`);
+      if (statusOnly && !forceRescan) {
+        const lockedRes = await fetch(`/api/next-day-picks?mode=locked&scope=${selectedScope}`);
+        if (lockedRes.ok) {
+          const lockedPayload = await lockedRes.json();
+          if (lockedPayload?.report) {
+            setReport(lockedPayload.report);
+            setLoading(false);
+            return;
+          }
+        }
+      }
+
+      const res = await fetch(`/api/next-day-picks?mode=ai&scope=${selectedScope}${forceRescan ? "&force=1" : ""}`);
       if (!res.ok) throw new Error("Failed to load");
       const data = await res.json();
       if (data.error) throw new Error(data.error);
@@ -190,6 +231,11 @@ export default function NextDayPicksPage() {
                 <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-semibold ${isBullish ? "bg-green-500/15 text-green-400" : "bg-red-500/15 text-red-400"}`}>
                   {isBullish ? "▲ BULLISH" : "▼ BEARISH"}
                 </span>
+                {pick.live_status && (
+                  <span className={`text-[9px] px-1.5 py-0.5 rounded-full border font-semibold ${statusBadge(pick.live_status)}`}>
+                    {formatLiveStatusLabel(pick)}
+                  </span>
+                )}
                 {news && news.count > 0 && (
                   <span className={`text-[9px] px-1.5 py-0.5 rounded-full border font-semibold ${
                     news.label === "positive" ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
@@ -347,7 +393,8 @@ export default function NextDayPicksPage() {
           {report?.model_source && (
             <p className="text-[11px] text-slate-500 mt-1">
               Model: {report.model_source === "deterministic" ? "deterministic scanner" : `${report.model_source} with validated candidates`}
-              {report.data_source === "yahoo_fallback" ? " · Source: Yahoo Finance NSE liquid universe (NSE API timed out)" : " · Source: NSE + Yahoo Finance"}. {report.validation_note || ""}
+              {report.data_source === "yahoo_fallback" ? " · Source: Yahoo Finance NSE liquid universe (NSE API timed out)" : " · Source: NSE + Yahoo Finance"}
+              {report.locked ? " · 🔒 Locked Daily Picks (constant until next 7 PM IST scan)" : ""}. {report.validation_note || ""}
             </p>
           )}
         </div>
@@ -358,13 +405,21 @@ export default function NextDayPicksPage() {
             disabled={loading}
             className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl px-3 py-2 text-xs font-medium"
           >
+            <option value="all_nse">All ~2,000 NSE Stocks (7 PM Auto-Lock)</option>
             <option value="liquid">Top 300+ Liquid NSE (~10s)</option>
-            <option value="all_nse">All ~2,000 NSE Stocks (Deep Scan)</option>
           </select>
-          <button onClick={() => loadReport(scope)} disabled={loading}
+          <button onClick={() => loadReport(scope, false, true)} disabled={loading}
             className="bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-900 dark:text-white font-medium px-4 py-2 rounded-xl text-sm flex items-center gap-2">
             <span className={loading ? "animate-spin inline-block" : ""}>&#x21bb;</span>
-            {loading ? "Scanning..." : "Refresh"}
+            {loading ? "Updating..." : "Refresh Live Status"}
+          </button>
+          <button
+            onClick={() => loadReport(scope, true)}
+            disabled={loading}
+            title="Override today's locked picks with a fresh scan"
+            className="border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 text-slate-600 dark:text-slate-300 font-medium px-3 py-2 rounded-xl text-xs"
+          >
+            Force Re-scan
           </button>
         </div>
       </div>
@@ -372,7 +427,7 @@ export default function NextDayPicksPage() {
       {error && (
         <div className="mb-6 p-4 bg-red-500/10 border border-red-500/20 rounded-xl text-sm text-red-400">
           {error}
-          <button onClick={() => loadReport(scope)} className="ml-3 underline">Retry</button>
+          <button onClick={() => loadReport(scope, false)} className="ml-3 underline">Retry</button>
         </div>
       )}
 
@@ -387,6 +442,19 @@ export default function NextDayPicksPage() {
 
       {report && (
         <div className="space-y-6">
+          {(report.pending_next_scan_note || report.data_source === "yahoo_fallback") && (
+            <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 space-y-1">
+              {report.pending_next_scan_note && (
+                <p className="font-semibold">🔒 {report.pending_next_scan_note}</p>
+              )}
+              {report.data_source === "yahoo_fallback" && (
+                <p>
+                  ⚠️ NSE Bhavcopy / FII-DII API did not respond yet (NSE typically finalizes EOD Bhavcopy after 6:30–7:00 PM IST). Check back post <strong>7:00 PM IST</strong> when the automatic 2,000+ NSE scan locks fresh EOD picks — current numbers used live Yahoo Finance OHLCV + news + Gemini.
+                </p>
+              )}
+            </div>
+          )}
+
           {report.diagnostics && report.top_bullish.length === 0 && report.top_bearish.length === 0 && (
             <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-700 dark:text-amber-300">
               <p className="font-semibold">No stock passed the publication gate</p>
@@ -476,7 +544,7 @@ export default function NextDayPicksPage() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
                 <div className="rounded-lg bg-slate-50 dark:bg-[#131b30] p-2.5 text-center">
                   <div className="text-base font-bold text-slate-900 dark:text-white">
                     {acc.win_rate_pct != null ? `${acc.win_rate_pct}%` : "—"}
@@ -492,16 +560,20 @@ export default function NextDayPicksPage() {
                   <div className="text-[10px] text-slate-500">Avg Return</div>
                 </div>
                 <div className="rounded-lg bg-slate-50 dark:bg-[#131b30] p-2.5 text-center">
-                  <div className="text-base font-bold text-green-500">{acc.target_hits} / {acc.graded_count}</div>
-                  <div className="text-[10px] text-slate-500">Target Hits / Graded</div>
+                  <div className="text-base font-bold text-green-500">{acc.target_hits}</div>
+                  <div className="text-[10px] text-slate-500">Full Target Hits</div>
+                </div>
+                <div className="rounded-lg bg-slate-50 dark:bg-[#131b30] p-2.5 text-center">
+                  <div className="text-base font-bold text-cyan-400">{acc.partial_hits ?? 0}</div>
+                  <div className="text-[10px] text-slate-500">Partial Target Hits</div>
                 </div>
                 <div className="rounded-lg bg-slate-50 dark:bg-[#131b30] p-2.5 text-center">
                   <div className="text-base font-bold text-red-400">{acc.sl_hits}</div>
                   <div className="text-[10px] text-slate-500">Stop-Loss Hits</div>
                 </div>
                 <div className="rounded-lg bg-slate-50 dark:bg-[#131b30] p-2.5 text-center">
-                  <div className="text-base font-bold text-amber-400">{acc.pending_count}</div>
-                  <div className="text-[10px] text-slate-500">Pending Grading</div>
+                  <div className="text-base font-bold text-amber-400">{(acc.active_count ?? 0) + acc.pending_count}</div>
+                  <div className="text-[10px] text-slate-500">Live / Pending</div>
                 </div>
               </div>
 

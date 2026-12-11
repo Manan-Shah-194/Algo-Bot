@@ -26,12 +26,34 @@ export interface QuarterlyCompanyActivity {
   quarters: QuarterlyShareholding[];
   latest_quarter: string;
   fii_change_qoq: number | null;
+  fii_rel_change_qoq?: number | null;
   dii_change_qoq: number | null;
+  dii_rel_change_qoq?: number | null;
+  promoter_change_qoq?: number | null;
   fii_change_period: number | null;
   dii_change_period: number | null;
   combined_change_qoq: number | null;
   combined_change_period: number | null;
   data_quality: "verified" | "partial" | "unavailable";
+}
+
+export interface TickerInstitutionalSignal {
+  symbol: string;
+  latest_quarter: string;
+  prev_quarter: string | null;
+  fii_curr_pct: number | null;
+  fii_prev_pct: number | null;
+  fii_change_qoq: number | null;
+  fii_rel_change_qoq: number | null;
+  dii_curr_pct: number | null;
+  dii_prev_pct: number | null;
+  dii_change_qoq: number | null;
+  dii_rel_change_qoq: number | null;
+  promoter_curr_pct: number | null;
+  promoter_change_qoq: number | null;
+  institutional_score: number;
+  stance: "accumulating" | "distributing" | "mixed" | "neutral";
+  summary: string;
 }
 
 export interface QuarterlyInstitutionalActivityResponse {
@@ -60,7 +82,9 @@ export interface InsiderTransaction {
 export interface OwnershipTrend {
   category: InsiderCategory;
   current_pct: number;
+  prev_pct?: number | null;
   change_1q: number;
+  rel_change_1q?: number | null;
   change_1y: number;
   trend: "increasing" | "decreasing" | "stable";
 }

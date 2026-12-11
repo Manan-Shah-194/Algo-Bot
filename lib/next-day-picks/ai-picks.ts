@@ -6,17 +6,24 @@ import {
   type NewsSentimentSummary,
   type ScanScope,
 } from "./scanner";
-import { getLastTradingDate, getTargetDate } from "./nse-data";
+import { getLastTradingDate, getTargetDate, isTradingDateISO } from "./nse-data";
 import {
   gradePendingPredictions,
   savePredictions,
   getAccuracyStats,
+  getLockedReport,
+  getLatestLockedReport,
+  saveLockedReport,
+  getPredictionsForDate,
+  currentISTClock,
+  isFinalizedAfter7PM,
   type AccuracyStats,
+  type PredictionStatus,
   type SavePredictionInput,
 } from "./tracker";
 import type { MarketRegime } from "../regime";
 import type { SectorPrediction } from "./sectors";
-import { cached } from "../cache";
+import { cached, clearCache } from "../cache";
 
 const AI_PICK_TTL = 20 * 60 * 1000; // 20 min
 
@@ -44,6 +51,11 @@ export interface AINextDayPick {
     volume_surge: number;
     atr_pct: number | null;
   };
+  live_status?: PredictionStatus;
+  live_price?: number | null;
+  live_return_pct?: number | null;
+  day_high?: number | null;
+  day_low?: number | null;
 }
 
 export interface AINextDayReport {
@@ -53,6 +65,9 @@ export interface AINextDayReport {
   data_from_date: string;
   data_source?: "nse" | "yahoo_fallback";
   scope?: ScanScope;
+  locked?: boolean;
+  locked_at?: string;
+  pending_next_scan_note?: string;
   market_outlook: string;
   market_breadth: { advances: number; declines: number; unchanged: number };
   market_regime: MarketRegime | null;
@@ -157,8 +172,8 @@ You MUST respond in valid JSON (no markdown, no code fences) with this exact str
       "conviction": "high" | "medium" | "low",
       "expected_move_pct": {"low": <number>, "mid": <number>, "high": <number>},
       "entry_strategy": "<specific entry plan referencing exact ₹ prices, support/resistance, and gap rules>",
-      "stop_loss_pct": <number based on chart SL & ATR, NOT generic 1.8>,
-      "target_pct": <number based on resistance/ATR target, NOT generic 3.6>,
+      "stop_loss_pct": <number in realistic 1-day range 1.0 to 2.4 anchored to chart SL/ATR>,
+      "target_pct": <number in realistic 1-day range 1.8 to 4.8 anchored to resistance/ATR>,
       "risk_reward": <number, e.g. 2.1>,
       "reasoning": "<2-3 sentences citing news, chart pattern/indicators, support/resistance, and volume/delivery>",
       "key_factors": ["factor1", "factor2", "factor3"]
@@ -170,8 +185,8 @@ You MUST respond in valid JSON (no markdown, no code fences) with this exact str
 Rules:
 1. Pick max 5 bullish and 5 bearish — QUALITY over quantity. Skip if nothing is convincing.
 2. High conviction = 3+ aligned dimensions (news catalyst + chart/momentum + volume/delivery). Medium = 2 dimensions. Low = 1 dimension.
-3. Anchor stop_loss_pct and target_pct to each stock's supplied Chart Levels (Support/Resistance & ATR) — vary them per stock rather than using identical fixed ratios. Target must give at least 1.5:1 R:R.
-4. Penalize or skip bullish candidates with strong negative news or overbought RSI > 78, and skip bearish candidates with strong positive news or oversold RSI < 22.
+3. Anchor stop_loss_pct (1.0%–2.4%) and target_pct (1.8%–4.8%) to each stock's supplied Chart Levels (Support/Resistance & ATR) for realistic 1-day BTST swings — vary them per stock and keep R:R >= 1.5:1.
+4. Penalize or skip bullish candidates with strong negative news, >+6% daily spike, or overbought RSI > 74, and skip bearish candidates with strong positive news, <-6% crash, or oversold RSI < 26.
 5. Select symbols ONLY from the candidate lists supplied in the user message. Never invent a symbol.
 6. This is for BTST (Buy Today Sell Tomorrow) or next-day intraday plays.`;
 
@@ -236,13 +251,139 @@ async function persistAndLoadAccuracy(report: AINextDayReport): Promise<Accuracy
   return getAccuracyStats();
 }
 
-export async function generateAINextDayPicks(scope: ScanScope = "liquid"): Promise<AINextDayReport> {
+async function attachLiveStatusAndAccuracy(report: AINextDayReport): Promise<AINextDayReport> {
+  const [preds, accuracy] = await Promise.all([
+    getPredictionsForDate(report.target_date),
+    getAccuracyStats(),
+  ]);
+
+  const predMap = new Map(preds.map(p => [`${p.symbol}:${p.direction}`, p]));
+  const attach = (pick: AINextDayPick): AINextDayPick => {
+    const p = predMap.get(`${pick.symbol.toUpperCase()}:${pick.direction}`);
+    if (!p) return pick;
+    return {
+      ...pick,
+      live_status: p.status,
+      live_price: p.actual_close,
+      live_return_pct: p.actual_return_pct,
+      day_high: p.actual_high,
+      day_low: p.actual_low,
+    };
+  };
+
+  return {
+    ...report,
+    top_bullish: report.top_bullish.map(attach),
+    top_bearish: report.top_bearish.map(attach),
+    accuracy,
+  };
+}
+
+export async function getLockedAINextDayPicks(scope: ScanScope = "all_nse"): Promise<{
+  locked: boolean;
+  report: AINextDayReport | null;
+  accuracy: AccuracyStats;
+}> {
+  const targetDate = getTargetDate();
+  const { iso: today, hours, minutes } = currentISTClock();
+  const totalMinutes = hours * 60 + minutes;
+  const inPostCloseWaitWindow = totalMinutes >= 15 * 60 + 35 && totalMinutes < 19 * 60;
+  const isPost7PMTradingDay = totalMinutes >= 19 * 60 && isTradingDateISO(today);
+
+  let existing = await getLockedReport(targetDate, scope);
+  let pendingNote: string | undefined;
+
+  if (existing && isPost7PMTradingDay && !isFinalizedAfter7PM(existing.locked_at, today)) {
+    pendingNote =
+      "Refreshing tonight's 7:00 PM IST All-NSE (2,000+ stocks) EOD Bhavcopy picks in the background — refresh in ~60 seconds (or open Tomorrow's Picks).";
+    void generateAINextDayPicks(scope, { force: true, lock: true }).catch(() => {});
+  } else if (!existing && inPostCloseWaitWindow) {
+    existing = await getLatestLockedReport(scope);
+    if (existing) {
+      pendingNote =
+        "Today's picks stay locked until the 7:00 PM IST All-NSE (2,000+ stocks) auto-scan completes. Check back post 7:00 PM IST for final NSE Bhavcopy picks (or click Force Re-scan to preview early).";
+    }
+  } else if (!existing && isPost7PMTradingDay) {
+    void generateAINextDayPicks(scope, { force: true, lock: true }).catch(() => {});
+    existing = await getLatestLockedReport(scope);
+    if (existing) {
+      pendingNote =
+        "Running tonight's 7:00 PM IST All-NSE (2,000+ stocks) EOD Bhavcopy scan in the background — refresh shortly.";
+    }
+  }
+
+  if (!existing) {
+    return {
+      locked: false,
+      report: null,
+      accuracy: await getAccuracyStats(),
+    };
+  }
+  await gradePendingPredictions();
+  const report = await attachLiveStatusAndAccuracy({
+    ...existing.report,
+    locked: existing.locked && (!isPost7PMTradingDay || isFinalizedAfter7PM(existing.locked_at, today)),
+    locked_at: existing.locked_at,
+    ...(pendingNote ? { pending_next_scan_note: pendingNote } : {}),
+  });
+  return {
+    locked: Boolean(report.locked),
+    report,
+    accuracy: report.accuracy ?? (await getAccuracyStats()),
+  };
+}
+
+export async function generateAINextDayPicks(
+  scope: ScanScope = "all_nse",
+  options?: { force?: boolean; lock?: boolean }
+): Promise<AINextDayReport> {
   const dataDate = getLastTradingDate();
   const targetDate = getTargetDate();
+  const force = Boolean(options?.force);
+  const { iso: today, hours, minutes } = currentISTClock();
+  const totalMinutes = hours * 60 + minutes;
+  const inPostCloseWaitWindow = totalMinutes >= 15 * 60 + 35 && totalMinutes < 19 * 60;
+  const isPost7PMTradingDay = totalMinutes >= 19 * 60 && isTradingDateISO(today);
 
+  // Refresh live intraday / EOD status on existing predictions
   await gradePendingPredictions();
 
-  const report = await cached<AINextDayReport>(`ai_next_day_picks:v6:${scope}:${dataDate}:${targetDate}`, AI_PICK_TTL, async () => {
+  // If a finalized locked report already exists for this target_date + scope, keep it constant.
+  // Any preview generated before 7:00 PM IST on the same day is superseded once 7:00 PM IST passes.
+  if (!force) {
+    const existing = await getLockedReport(targetDate, scope);
+    if (existing) {
+      const stalePre7PM = isPost7PMTradingDay && !isFinalizedAfter7PM(existing.locked_at, today);
+      if (!stalePre7PM) {
+        return attachLiveStatusAndAccuracy({
+          ...existing.report,
+          locked: existing.locked,
+          locked_at: existing.locked_at,
+        });
+      }
+      clearCache(`next_day_scan:v9:${scope}:`);
+      clearCache(`ai_next_day_picks:v9:${scope}:`);
+    }
+
+    // Between 15:35 IST and 19:00 IST, keep the latest locked report visible until 7 PM IST auto-scan runs
+    if (inPostCloseWaitWindow) {
+      const latest = await getLatestLockedReport(scope);
+      if (latest) {
+        return attachLiveStatusAndAccuracy({
+          ...latest.report,
+          locked: latest.locked,
+          locked_at: latest.locked_at,
+          pending_next_scan_note:
+            "Today's picks stay locked until the 7:00 PM IST All-NSE (2,000+ stocks) auto-scan completes. NSE Bhavcopy & EOD data update around 6:30–7:00 PM IST — check post 7:00 PM (or click Force Re-scan for an early preview).",
+        });
+      }
+    }
+  } else {
+    clearCache(`next_day_scan:v9:${scope}:`);
+    clearCache(`ai_next_day_picks:v9:${scope}:`);
+  }
+
+  const report = await cached<AINextDayReport>(`ai_next_day_picks:v9:${scope}:${dataDate}:${targetDate}`, AI_PICK_TTL, async () => {
     const scan = await scanNextDayPicks(scope);
     const fiiDii = scan.fii_dii ? { fii_net: scan.fii_dii.fii_net, dii_net: scan.fii_dii.dii_net } : null;
 
@@ -296,19 +437,24 @@ export async function generateAINextDayPicks(scope: ScanScope = "liquid"): Promi
         const snap = candidate.technicalSnapshot;
         const rawStop = Number(p.stop_loss_pct);
         const rawTarget = Number(p.target_pct);
-        const stop = Number.isFinite(rawStop) && rawStop > 0 ? Math.min(5, Math.max(0.7, rawStop)) : (snap?.suggestedSlPct ?? 2);
-        const target = Number.isFinite(rawTarget) && rawTarget > 0 ? Math.min(12, Math.max(1.2, rawTarget)) : (snap?.suggestedTargetPct ?? 3.5);
+        const stop = Number.isFinite(rawStop) && rawStop > 0 ? Math.min(2.5, Math.max(0.8, rawStop)) : (snap?.suggestedSlPct ?? 1.8);
+        const target = Number.isFinite(rawTarget) && rawTarget > 0 ? Math.min(5.0, Math.max(1.5, rawTarget)) : (snap?.suggestedTargetPct ?? 3.2);
         const expected = p.expected_move_pct || {};
         const low = Number(expected.low);
         const mid = Number(expected.mid);
         const high = Number(expected.high);
         if (![low, mid, high].every(Number.isFinite) || target / stop < 1.5) return null;
+        const sign = dir === "bearish" ? -1 : 1;
         return enrichPickWithSignal({
           symbol,
           direction: dir,
           conviction: p.conviction === "high" || p.conviction === "medium" ? p.conviction : "low",
           entry_price: candidate.close,
-          expected_move_pct: { low, mid, high },
+          expected_move_pct: {
+            low: Math.min(Math.abs(low), stop) * sign,
+            mid: Math.min(Math.abs(mid), target * 0.7) * sign,
+            high: Math.min(Math.abs(high), target) * sign,
+          },
           entry_strategy: String(p.entry_strategy || `Watch ₹${candidate.close.toFixed(2)} open; avoid chasing gaps >1%.`).slice(0, 260),
           stop_loss_pct: Math.round(stop * 10) / 10,
           target_pct: Math.round(target * 10) / 10,
@@ -403,6 +549,16 @@ export async function generateAINextDayPicks(scope: ScanScope = "liquid"): Promi
     }
   });
 
-  const accuracy = await persistAndLoadAccuracy(report);
-  return { ...report, accuracy };
+  await persistAndLoadAccuracy(report);
+  const locked = options?.lock ?? !inPostCloseWaitWindow;
+  if (report.total_scanned > 0) {
+    await saveLockedReport(report, scope, locked);
+    await gradePendingPredictions();
+  }
+
+  return attachLiveStatusAndAccuracy({
+    ...report,
+    locked,
+    locked_at: new Date().toISOString(),
+  });
 }

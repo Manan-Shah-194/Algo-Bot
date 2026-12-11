@@ -72,7 +72,7 @@ export interface SwingScanPage {
 }
 
 const SCAN_TTL = 10 * 60 * 1000;
-const SCAN_CACHE_VERSION = "v3";
+const SCAN_CACHE_VERSION = "v4";
 const CONCURRENCY = 8;
 
 function round(value: number, decimals = 2): number {
@@ -98,26 +98,38 @@ function atr(bars: OHLCVBar[], period = 14): number | null {
   return average(ranges);
 }
 
-function nearestLevels(bars: OHLCVBar[], price: number): { support: number | null; resistance: number | null } {
+function nearestLevels(
+  bars: OHLCVBar[],
+  price: number
+): { support: number | null; resistance: number | null; nextResistance: number | null } {
   const highs = findSwingHighs(bars, 3, 10);
   const lows = findSwingLows(bars, 3, 10);
   const tolerance = price * 0.015;
   const supports = lows.map(point => point.price).filter(level => level < price * 0.995);
   const resistances = highs.map(point => point.price).filter(level => level > price * 1.005);
 
-  const cluster = (levels: number[]): number | null => {
-    if (!levels.length) return null;
+  const clusterAll = (levels: number[]): number[] => {
+    if (!levels.length) return [];
     const grouped: number[][] = [];
     for (const level of levels) {
       const group = grouped.find(items => Math.abs(level - items[0]!) <= tolerance);
       if (group) group.push(level);
       else grouped.push([level]);
     }
-    const closest = grouped.sort((a, b) => Math.abs(average(a)! - price) - Math.abs(average(b)! - price))[0];
-    return closest ? round(average(closest)!) : null;
+    return grouped
+      .map(items => round(average(items)!))
+      .sort((a, b) => Math.abs(a - price) - Math.abs(b - price));
   };
 
-  return { support: cluster(supports), resistance: cluster(resistances) };
+  const supportClusters = clusterAll(supports);
+  const resistanceClusters = clusterAll(resistances);
+  const higherResistances = resistanceClusters.filter(r => r > price * 1.03);
+
+  return {
+    support: supportClusters[0] ?? null,
+    resistance: resistanceClusters[0] ?? null,
+    nextResistance: higherResistances[0] ?? null,
+  };
 }
 
 function trendFromStructure(bars: OHLCVBar[]): { trend: SwingScanResult["trend"]; confidence: number } {
@@ -129,13 +141,25 @@ function trendFromStructure(bars: OHLCVBar[]): { trend: SwingScanResult["trend"]
   const recentLows = lows.slice(-3);
   let higher = 0;
   let lower = 0;
-  for (let i = 1; i < recentHighs.length; i++) recentHighs[i]!.price > recentHighs[i - 1]!.price ? higher++ : lower++;
-  for (let i = 1; i < recentLows.length; i++) recentLows[i]!.price > recentLows[i - 1]!.price ? higher++ : lower++;
+  // Require >0.4% separation so flat horizontal boxes with micro-noise don't false-trigger downtrend/uptrend.
+  const tol = 0.004;
+  for (let i = 1; i < recentHighs.length; i++) {
+    const prev = recentHighs[i - 1]!.price;
+    const curr = recentHighs[i]!.price;
+    if (curr > prev * (1 + tol)) higher++;
+    else if (curr < prev * (1 - tol)) lower++;
+  }
+  for (let i = 1; i < recentLows.length; i++) {
+    const prev = recentLows[i - 1]!.price;
+    const curr = recentLows[i]!.price;
+    if (curr > prev * (1 + tol)) higher++;
+    else if (curr < prev * (1 - tol)) lower++;
+  }
 
   if (higher >= 3) return { trend: "uptrend", confidence: Math.min(90, 50 + higher * 12) };
   if (lower >= 3) return { trend: "downtrend", confidence: Math.min(90, 50 + lower * 12) };
-  if (higher > lower) return { trend: "uptrend", confidence: 45 };
-  if (lower > higher) return { trend: "downtrend", confidence: 45 };
+  if (higher - lower >= 2) return { trend: "uptrend", confidence: 48 };
+  if (lower - higher >= 2) return { trend: "downtrend", confidence: 48 };
   return { trend: "sideways", confidence: 50 };
 }
 
@@ -176,7 +200,7 @@ export function analyzeSwingBars(
   const previous20High = Math.max(...bars.slice(-21, -1).map(bar => bar.high));
   const previousClose = bars.at(-2)!.close;
   const bullishCandle = bars.at(-1)!.close > bars.at(-1)!.open && bars.at(-1)!.close > previousClose;
-  const breakout = price > previous20High && previousClose <= previous20High * 1.005;
+  const breakout = price > previous20High && previousClose <= previous20High * 1.015;
   const nearSupport = levels.support != null && ((price - levels.support) / price) <= 0.035;
   const pullback = trend === "uptrend" && (nearSupport || (sma20 != null && Math.abs(price - sma20) / price <= 0.03)) && price >= (sma50 ?? 0);
   const bullishReversal = nearSupport && bullishCandle && (rsi14 == null || rsi14 < 55);
@@ -185,8 +209,16 @@ export function analyzeSwingBars(
     && (sma50 == null || price > sma50)
     && (sma200 == null || price > sma200)
     && (slope50 == null || slope50 > 0);
+  // Real swing breakouts frequently launch out of a sideways consolidation base before 3 higher swings register.
+  const breakoutBaseAligned = (trend === "uptrend" || trend === "sideways")
+    && (sma50 == null || price > sma50)
+    && (sma200 == null || price > sma200 * 0.98)
+    && (sma20 == null || price > sma20)
+    && (slope20 == null || slope20 >= -0.5);
   const trendAlignedLong = longStructure && (sma20 == null || price > sma20) && (slope20 == null || slope20 > 0);
-  const momentumLong = rsi14 != null && rsi14 >= 45 && rsi14 <= 72 && macdValue != null && macdValue.histogram >= 0;
+  const maxBreakoutRsi = volumeRatio != null && volumeRatio >= 1.8 ? 82 : 76;
+  const momentumBreakoutLong = rsi14 != null && rsi14 >= 48 && rsi14 <= maxBreakoutRsi && (macdValue == null || macdValue.histogram >= 0);
+  const momentumLong = rsi14 != null && rsi14 >= 45 && rsi14 <= 72 && (macdValue == null || macdValue.histogram >= 0);
   const pullbackVolume = volumeRatio != null && volumeRatio >= 0.8;
   const squeeze = bands != null && bands.width < 12;
 
@@ -197,14 +229,19 @@ export function analyzeSwingBars(
   const reasons: string[] = [];
   let score = 25;
 
-  if (breakout && trendAlignedLong) {
+  if (breakout && (trendAlignedLong || (breakoutBaseAligned && volumeConfirmed))) {
     category = "breakout";
     direction = "long";
     score += 28;
-    reasons.push("Price closed above the previous 20-day high");
+    reasons.push(
+      trend === "sideways"
+        ? "Price broke out of a consolidation base above the previous 20-day high"
+        : "Price closed above the previous 20-day high"
+    );
     if (volumeConfirmed) { score += 18; confirmations.push(`Volume is ${volumeRatio!.toFixed(1)}x the 20-day average`); }
     else warnings.push("Breakout volume is not yet convincing");
     if (bullishCandle) { score += 8; confirmations.push("Breakout candle closed bullish"); }
+    if (trend === "sideways") confirmations.push("Emerging sideways-to-uptrend base breakout");
   } else if (pullback && longStructure) {
     category = "pullback";
     direction = "long";
@@ -234,22 +271,34 @@ export function analyzeSwingBars(
   }
 
   const isLong = direction === "long";
-  const fallbackRisk = atrValue ?? price * 0.02;
+  const fallbackRisk = atrValue ?? price * 0.025;
   const support = levels.support;
   const resistance = levels.resistance;
   const entry = price;
-  let stop = isLong ? (support != null && support < entry ? support - fallbackRisk * 0.15 : entry - fallbackRisk) : entry - fallbackRisk;
-  let target = isLong ? (resistance != null && resistance > entry ? resistance : entry + fallbackRisk * 2) : entry + fallbackRisk * 2;
+  const rawSupportStop = support != null && support < entry && (entry - support) <= fallbackRisk * 2.5
+    ? support - fallbackRisk * 0.15
+    : entry - fallbackRisk * 1.1;
+  let stop = isLong ? rawSupportStop : entry - fallbackRisk;
   stop = Math.max(0.01, stop);
-  if (isLong && target <= entry) target = entry + fallbackRisk * 2;
-  const risk = Math.abs(entry - stop);
+  const risk = Math.max(entry * 0.01, Math.abs(entry - stop));
+
+  // Avoid choking fresh breakouts on an immediate minor pivot resistance just ~1% overhead.
+  const candidateResistance =
+    resistance != null && (resistance - entry) >= risk * 1.8
+      ? resistance
+      : levels.nextResistance != null && (levels.nextResistance - entry) >= risk * 1.8
+        ? levels.nextResistance
+        : null;
+  let target = isLong ? (candidateResistance ?? entry + Math.max(risk * 2.2, fallbackRisk * 2.4)) : entry + fallbackRisk * 2;
+  if (isLong && target <= entry) target = entry + risk * 2.2;
   const reward = Math.abs(target - entry);
   const riskReward = risk > 0 ? round(reward / risk, 1) : 0;
-  if (isLong && riskReward >= 2) { score += 10; confirmations.push(`Projected reward-to-risk is ${riskReward}:1`); }
+  if (isLong && riskReward >= 1.8) { score += 10; confirmations.push(`Projected reward-to-risk is ${riskReward}:1`); }
   else if (isLong) { score -= 10; warnings.push(`Projected reward-to-risk is only ${riskReward}:1`); }
   if (atrPercent != null && (atrPercent < 1 || atrPercent > 8)) warnings.push(atrPercent < 1 ? "Low volatility may limit the swing" : "High volatility needs smaller position sizing");
   if (sma200 != null && isLong && price < sma200) warnings.push("Price is against the 200-day trend");
-  if (!momentumLong && isLong) warnings.push("Momentum is mixed; avoid chasing without confirmation");
+  const activeMomentumLong = category === "breakout" ? momentumBreakoutLong : momentumLong;
+  if (!activeMomentumLong && isLong) warnings.push("Momentum is mixed; avoid chasing without confirmation");
 
   // Chart pattern confluence
   const activePatterns = (options?.patterns ?? []).filter(p => p.status === "formed" || p.status === "forming").slice(0, 3);
@@ -260,8 +309,13 @@ export function analyzeSwingBars(
       score += p.status === "formed" ? 6 : 3;
       confirmations.push(`Bullish pattern: ${p.patternType}`);
     } else if (p.direction === "bearish") {
-      score -= p.status === "formed" ? 8 : 4;
-      warnings.push(`Bearish chart pattern: ${p.patternType}`);
+      // Stale/tight bearish patterns shouldn't override an active high-volume breakout above 20D high
+      if (category === "breakout" && volumeConfirmed && bullishCandle) {
+        warnings.push(`Monitor prior ${p.patternType} resistance zone`);
+      } else {
+        score -= p.status === "formed" ? 8 : 4;
+        warnings.push(`Bearish chart pattern: ${p.patternType}`);
+      }
     }
   }
 
@@ -304,11 +358,11 @@ export function analyzeSwingBars(
   }
 
   score = clamp(score, 0, 100);
-  const setupConfirmation = isLong && longStructure && !strongNegativeNews && (
-    (category === "breakout" && volumeConfirmed && bullishCandle && momentumLong) ||
-    ((category === "pullback" || category === "reversal") && pullbackVolume && bullishCandle && momentumLong)
+  const setupConfirmation = isLong && !strongNegativeNews && (
+    (category === "breakout" && (trendAlignedLong || breakoutBaseAligned) && volumeConfirmed && bullishCandle && momentumBreakoutLong) ||
+    ((category === "pullback" || category === "reversal") && longStructure && pullbackVolume && bullishCandle && momentumLong)
   );
-  const status: SwingScanResult["status"] = setupConfirmation && riskReward >= 2 && score >= 70 && confirmations.length >= 2
+  const status: SwingScanResult["status"] = setupConfirmation && riskReward >= 1.8 && score >= 65 && confirmations.length >= 2
     ? "confirmed"
     : score >= 50 && direction === "long" ? "forming" : "not_ready";
   if (status === "not_ready") direction = "watch";

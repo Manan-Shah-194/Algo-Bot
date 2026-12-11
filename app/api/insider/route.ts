@@ -9,12 +9,14 @@ export async function GET(req: Request) {
   const mode = searchParams.get("mode") || "market";
 
   try {
+    if (ticker) {
+      const result = await analyzeInsiderActivity(ticker);
+      return NextResponse.json(result);
+    }
     if (mode === "market") return NextResponse.json(await getInstitutionalMarketActivity());
     if (mode === "companies") return NextResponse.json(await getInstitutionalCompanyActivity());
     if (mode === "quarterly") return NextResponse.json(await getQuarterlyInstitutionalActivity(req.signal));
-    if (!ticker) return NextResponse.json({ error: "ticker is required" }, { status: 400 });
-    const result = await analyzeInsiderActivity(ticker);
-    return NextResponse.json(result);
+    return NextResponse.json({ error: "ticker or valid mode is required" }, { status: 400 });
   } catch (e: any) {
     if (e?.name === "AbortError") return new NextResponse(null, { status: 499 });
     return NextResponse.json({ error: e.message }, { status: 500 });

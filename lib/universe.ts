@@ -10,7 +10,7 @@ async function fetchAllNSESymbols(): Promise<string[]> {
     const csvSymbols = await fetchAllNSEEquityList().catch(() => []);
     if (csvSymbols.length > 0) return csvSymbols;
 
-    const url = "https://www.nseindia.com/api/market-data-pre-open?key=ALL";
+    const url = "https://www.nseindia.in/api/market-data-pre-open?key=ALL";
     const res = await fetch(url, {
       headers: {
         "User-Agent":
@@ -127,13 +127,14 @@ const SENSEX_30: string[] = [
 ];
 
 const EXCLUDED_KINDS = new Set(["crypto"]);
-const INDEX_SYMBOLS = new Set([
+export const INDEX_SYMBOLS = new Set([
   "NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY", "MIDCAP",
-  "NIFTY50", "NIFTYIT", "NIFTYNEXT50", "NIFTYMIDCAP",
+  "NIFTY50", "NIFTYIT", "NIFTYNEXT50", "NIFTYNXT50", "NIFTYMIDCAP",
+  "MIDCPNIFTY", "INDIAVIX", "CNX500",
 ]);
 
-function isValidStock(symbol: string): boolean {
-  const s = symbol.toUpperCase().trim();
+export function isValidStock(symbol: string): boolean {
+  const s = symbol.toUpperCase().trim().replace(/\.(NS|BO)$/i, "");
   if (!s || s.length > 24) return false;
   if (INDEX_SYMBOLS.has(s)) return false;
   if (/^(BTC|ETH|SOL|DOGE|XRP|ADA|DOT|AVAX|MATIC|SHIB|LINK|UNI)$/i.test(s)) return false;

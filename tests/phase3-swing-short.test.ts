@@ -106,6 +106,33 @@ describe("Swing Scanner (Phase 3)", () => {
     expect(res!.direction).toBe("watch");
     expect(res!.warnings.some(w => w.includes("not a long swing"))).toBe(true);
   });
+
+  it("confirms volume-backed breakouts emerging out of sideways consolidation bases", () => {
+    const baseTime = Math.floor(new Date("2025-06-01T09:30:00Z").getTime() / 1000);
+    const bars: Candle[] = [];
+    for (let i = 0; i < 220; i++) {
+      // Sideways 200-bar range around 100 with flat swing highs/lows, then volume breakout
+      const wave = Math.sin(i * 0.4) * 3;
+      const base = 100 + wave;
+      const isLast = i === 219;
+      const close = isLast ? 108.5 : base;
+      const open = isLast ? 102.5 : base - 0.3;
+      bars.push({
+        time: baseTime + i * 86400,
+        open,
+        high: isLast ? 109.2 : Math.max(open, close) + 1.0,
+        low: isLast ? 102.0 : Math.min(open, close) - 1.0,
+        close,
+        volume: isLast ? 900_000 : 120_000,
+      });
+    }
+    const res = analyzeSwingBars("TRIDENT", bars, { regime: bullRegime });
+    expect(res).not.toBeNull();
+    expect(res!.category).toBe("breakout");
+    expect(res!.direction).toBe("long");
+    expect(res!.status).toBe("confirmed");
+    expect(res!.risk_reward).toBeGreaterThanOrEqual(1.8);
+  });
 });
 
 describe("Short Selling Engine (Phase 3)", () => {

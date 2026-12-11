@@ -138,6 +138,7 @@ export default function StockPage() {
   const [newsLoading, setNewsLoading] = useState(true);
 
   const [watchMsg, setWatchMsg] = useState<string | null>(null);
+  const [inWatchlist, setInWatchlist] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const [addQty, setAddQty] = useState("");
   const [addPrice, setAddPrice] = useState("");
@@ -242,6 +243,14 @@ export default function StockPage() {
     });
     fetch(`/api/rec-history?ticker=${encodeURIComponent(symbol)}`).then(r => r.ok ? r.json() : []).then(setRecHistory);
     fetch(`/api/alert-rules?ticker=${encodeURIComponent(symbol)}`).then(r => r.ok ? r.json() : []).then(setAlertRules);
+    fetch("/api/markets/watchlist")
+      .then(r => (r.ok ? r.json() : []))
+      .then((list: { symbol: string; kind: string }[]) => {
+        if (Array.isArray(list)) {
+          setInWatchlist(list.some(w => w.symbol.toUpperCase() === symbol.toUpperCase()));
+        }
+      })
+      .catch(() => {});
   }, [symbol]);
 
   async function handleAnalyse() {
@@ -320,10 +329,21 @@ export default function StockPage() {
     else { setAddMsg("Failed"); setTimeout(() => setAddMsg(null), 3000); }
   }
 
-  async function addToWatchlist() {
-    const res = await fetch("/api/markets/watchlist", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbol, kind: "stock" }) });
-    setWatchMsg(res.ok ? "Added ✓" : "Failed");
-    setTimeout(() => setWatchMsg(null), 3000);
+  async function toggleWatchlist() {
+    const method = inWatchlist ? "DELETE" : "POST";
+    const res = await fetch("/api/markets/watchlist", {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbol, kind: "stock" }),
+    });
+    if (res.ok) {
+      const next = !inWatchlist;
+      setInWatchlist(next);
+      setWatchMsg(next ? "Added ✓" : "Removed ✓");
+    } else {
+      setWatchMsg("Failed");
+    }
+    setTimeout(() => setWatchMsg(null), 2500);
   }
 
   async function saveThesis(e: React.FormEvent) {
@@ -440,8 +460,15 @@ export default function StockPage() {
           <button onClick={handleAnalyse} disabled={recLoading} className="px-4 py-2 bg-navy-800 text-white rounded-lg hover:bg-navy-700 transition-colors text-sm font-medium disabled:opacity-50">
             {recLoading ? "Analysing…" : "⚡ Analyse"}
           </button>
-          <button onClick={addToWatchlist} className="px-4 py-2 bg-white dark:bg-navy-900 border border-slate-300 dark:border-navy-600 text-navy-950 dark:text-slate-100 rounded-lg hover:bg-slate-50 dark:hover:bg-navy-800 transition-colors text-sm font-medium">
-            {watchMsg || "+ Watchlist"}
+          <button
+            onClick={toggleWatchlist}
+            className={`px-4 py-2 rounded-lg border transition-colors text-sm font-medium ${
+              inWatchlist
+                ? "bg-red-500/10 border-red-500/30 text-red-400 hover:bg-red-500/20"
+                : "bg-white dark:bg-navy-900 border-slate-300 dark:border-navy-600 text-navy-950 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-navy-800"
+            }`}
+          >
+            {watchMsg || (inWatchlist ? "Remove from Watchlist" : "+ Watchlist")}
           </button>
           <button onClick={() => setShowAddForm(!showAddForm)} className="px-4 py-2 bg-white dark:bg-navy-900 border border-slate-300 dark:border-navy-600 text-navy-950 dark:text-slate-100 rounded-lg hover:bg-slate-50 dark:hover:bg-navy-800 transition-colors text-sm font-medium">
             {addMsg || "+ Portfolio"}

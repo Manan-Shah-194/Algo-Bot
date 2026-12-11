@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   generateAINextDayPicks,
+  getLockedAINextDayPicks,
   scanNextDayPicks,
   fetchFIIDIIActivity,
   fetchBulkDeals,
@@ -10,15 +11,18 @@ import {
   getAccuracyStats,
 } from "@/lib/next-day-picks";
 import { requireApproved } from "@/lib/api-auth";
+import { startNextDayScheduler } from "@/lib/next-day-picks/scheduler";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  startNextDayScheduler();
   const auth = await requireApproved(); if (auth.error) return auth.error;
   const { searchParams } = new URL(req.url);
-  const mode = searchParams.get("mode") || "ai"; // "ai" | "raw" | "deals" | "fii" | "test" | "accuracy"
-  const scope = searchParams.get("scope") === "all_nse" ? "all_nse" : "liquid";
+  const mode = searchParams.get("mode") || "ai"; // "ai" | "raw" | "deals" | "fii" | "test" | "accuracy" | "locked"
+  const scope = searchParams.get("scope") === "liquid" ? "liquid" : "all_nse";
+  const force = searchParams.get("force") === "1";
 
   try {
     if (mode === "test") {
@@ -46,13 +50,18 @@ export async function GET(req: NextRequest) {
       return NextResponse.json(stats);
     }
 
+    if (mode === "locked") {
+      const data = await getLockedAINextDayPicks(scope);
+      return NextResponse.json(data);
+    }
+
     if (mode === "raw") {
       const scan = await scanNextDayPicks(scope);
       return NextResponse.json(scan);
     }
 
-    // Default: AI-powered picks
-    const report = await generateAINextDayPicks(scope);
+    // Default: AI-powered picks (returns locked daily report unless force=1)
+    const report = await generateAINextDayPicks(scope, { force, lock: true });
     return NextResponse.json(report);
   } catch (e: any) {
     console.error("Next-day picks error:", e);

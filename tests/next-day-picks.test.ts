@@ -3,11 +3,13 @@ import {
   scoreStockVolumeSurge,
   scoreTechnicalConfluence,
   scoreNewsSentimentFactor,
+  scoreMomentum,
   gradeBarOutcome,
   computeAccuracySummary,
   candleDateIST,
   getLastTradingDate,
   getTargetDate,
+  isFinalizedAfter7PM,
   parseSecBhavdataCsv,
   computeSectorOutlooks,
   type PredictionRecord,
@@ -162,9 +164,31 @@ describe("gradeBarOutcome & tracker helpers", () => {
       status: "sl_hit",
       actual_return_pct: -2,
     });
-    expect(gradeBarOutcome(pred, { open: 100, high: 101, low: 98, close: 98.5 })).toEqual({
+    // Modest close-to-close bearish win (<50% of 4% target)
+    expect(gradeBarOutcome(pred, { open: 100, high: 101, low: 98.4, close: 98.5 })).toEqual({
       status: "win",
       actual_return_pct: 1.5,
+    });
+  });
+
+  it("grades partial_hit (>=50% of target reached without SL) and live active state", () => {
+    const bull = { direction: "bullish" as const, entry_price: 100, stop_loss_pct: 2, target_pct: 4 };
+    // High reached 102.5 (+2.5%, which is >=50% of 4% target) and closed at 101.8 -> partial_hit
+    expect(gradeBarOutcome(bull, { open: 100.2, high: 102.5, low: 99.5, close: 101.8 }, true)).toEqual({
+      status: "partial_hit",
+      actual_return_pct: 1.8,
+    });
+    // Live session trading between SL and 50% target -> active
+    expect(gradeBarOutcome(bull, { open: 100.2, high: 101.0, low: 99.5, close: 100.7 }, true)).toEqual({
+      status: "active",
+      actual_return_pct: 0.7,
+    });
+
+    const bear = { direction: "bearish" as const, entry_price: 100, stop_loss_pct: 2, target_pct: 4 };
+    // Bearish low reached 97.5 (-2.5%, >=50% of 4% drop target) -> partial_hit
+    expect(gradeBarOutcome(bear, { open: 99.8, high: 100.5, low: 97.5, close: 98.2 }, true)).toEqual({
+      status: "partial_hit",
+      actual_return_pct: 1.8,
     });
   });
 
@@ -293,5 +317,35 @@ describe("computeSectorOutlooks", () => {
 
     expect(sectors[1]!.sector).toBe("Metals & Mining");
     expect(sectors[1]!.direction).toBe("bearish");
+  });
+});
+
+describe("anti-exhaustion momentum & 1-day BTST risk bounds", () => {
+  it("rewards sweet-spot momentum and penalizes >6.2% spike/crash exhaustion", () => {
+    const sweetBull = scoreMomentum(2.6);
+    const exhaustedBull = scoreMomentum(8.4);
+    expect(sweetBull.score).toBeGreaterThan(10);
+    expect(exhaustedBull.score).toBeLessThan(0);
+
+    const sweetBear = scoreMomentum(-2.6);
+    const exhaustedBear = scoreMomentum(-8.4);
+    expect(sweetBear.score).toBeLessThan(-10);
+    expect(exhaustedBear.score).toBeGreaterThan(0);
+  });
+
+  it("caps 1-day suggested targets and stop losses to realistic BTST ranges", () => {
+    const candles = makeCandles(90, 100, 0.9);
+    const res = scoreTechnicalConfluence(candles, [], "bullish");
+    expect(res.snapshot.suggestedSlPct).toBeGreaterThanOrEqual(1.0);
+    expect(res.snapshot.suggestedSlPct).toBeLessThanOrEqual(2.5);
+    expect(res.snapshot.suggestedTargetPct).toBeGreaterThanOrEqual(1.8);
+    expect(res.snapshot.suggestedTargetPct).toBeLessThanOrEqual(4.9);
+  });
+
+  it("identifies pre-7PM IST locked previews vs finalized post-7PM IST locks", () => {
+    // 15:46 IST on 2026-12-09 = 10:16 UTC -> NOT finalized after 7 PM IST yet
+    expect(isFinalizedAfter7PM("2026-12-09 10:16:00", "2026-12-09")).toBe(false);
+    // 19:01 IST on 2026-12-09 = 13:31 UTC -> finalized after 7 PM IST
+    expect(isFinalizedAfter7PM("2026-12-09 13:31:00", "2026-12-09")).toBe(true);
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { ChatMessage } from "@/app/chat/page";
+import type { ChatMessage } from "@/components/hubs/ai/QuickChatView";
 import ChatMessageBubble from "./ChatMessage";
 import TypingIndicator from "./TypingIndicator";
 

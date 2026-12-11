@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import TickerAutocomplete from "@/components/TickerAutocomplete";
+import TelegramSettingsCard from "@/components/TelegramSettingsCard";
+import { timeAgo } from "@/lib/format";
 
 /* ── Types ── */
 type AlertCategory = "technical" | "recommendation" | "portfolio";
@@ -42,17 +44,6 @@ const COOLDOWNS = [
   { value: 1, label: "1 hour" }, { value: 6, label: "6 hours" }, { value: 12, label: "12 hours" },
   { value: 24, label: "1 day" }, { value: 72, label: "3 days" }, { value: 168, label: "1 week" },
 ];
-
-function timeAgo(ts: string): string {
-  const diff = Date.now() - new Date(ts).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
-}
 
 /* ── Component ── */
 export default function AlertsPage() {
@@ -171,6 +162,8 @@ export default function AlertsPage() {
         </button>
       </div>
       <p className="text-sm text-slate-400 mb-6">Unified alert system -- rule-based and AI-generated alerts for your portfolio.</p>
+
+      <TelegramSettingsCard />
 
       {/* Summary Cards */}
       <div className="grid grid-cols-3 gap-3 mb-6">

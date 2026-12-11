@@ -20,6 +20,10 @@ export default defineConfig({
       "tests/sentiment.test.ts",
       "tests/next-day-picks.test.ts",
       "tests/phase3-swing-short.test.ts",
+      "tests/phase4-navigation.test.ts",
+      "tests/long-term-radar.test.ts",
+      "tests/ma-scanner.test.ts",
+      "tests/telegram.test.ts",
     ],
   },
   resolve: {

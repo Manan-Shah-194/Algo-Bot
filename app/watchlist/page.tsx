@@ -167,17 +167,18 @@ export default function WatchlistPage() {
     setAdding(false);
   }
 
-  async function handleRemove(symbol: string) {
-    if (!confirm(`Remove ${symbol} from watchlist?`)) return;
+  async function handleRemove(symbol: string, itemKind: "stock" | "crypto" = "stock") {
     try {
       const res = await fetch("/api/markets/watchlist", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ symbol, kind: "stock" }),
+        body: JSON.stringify({ symbol, kind: itemKind }),
       });
       if (!res.ok) throw new Error(`Failed to remove ${symbol} (${res.status})`);
+      setItems(prev => prev.filter(w => !(w.symbol.toUpperCase() === symbol.toUpperCase() && w.kind === itemKind)));
+      setManagerStocks(prev => prev.filter(s => s.symbol.toUpperCase() !== symbol.toUpperCase()));
+      if (selected?.symbol.toUpperCase() === symbol.toUpperCase()) setSelected(null);
       await fetchAll();
-      if (selected?.symbol === symbol) setSelected(null);
     } catch (e: any) {
       setError(e.message || "Failed to remove from watchlist");
     }
@@ -307,6 +308,35 @@ export default function WatchlistPage() {
       )}
 
       {/* Watchlist with Detail Panel */}
+      {items.length > 0 && (
+        <div className="mb-6 bg-white dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-navy-700 p-3.5">
+          <div className="text-xs font-semibold text-slate-400 mb-2">
+            Saved Watchlist ({items.length}) — click × to remove
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {items.map((w) => (
+              <span
+                key={`${w.kind}:${w.symbol}`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-slate-100 dark:bg-navy-800 border border-slate-200 dark:border-navy-600 text-navy-950 dark:text-slate-200"
+              >
+                <Link href={`/stock/${encodeURIComponent(w.symbol)}`} className="hover:text-gold-400 font-medium">
+                  {w.symbol}
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => handleRemove(w.symbol, w.kind)}
+                  title={`Remove ${w.symbol} from watchlist`}
+                  aria-label={`Remove ${w.symbol} from watchlist`}
+                  className="text-slate-400 hover:text-red-400 font-bold leading-none"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div className="text-center py-8 text-slate-400">Loading watchlist…</div>
       ) : managerStocks.length === 0 ? (
@@ -315,18 +345,31 @@ export default function WatchlistPage() {
         <div className="grid md:grid-cols-3 gap-6">
           <div className="md:col-span-2 space-y-2">
             {filtered.map(stock => (
-              <button key={stock.symbol} onClick={() => setSelected(stock)}
-                className={`w-full text-left p-4 rounded-xl border transition-all ${selected?.symbol === stock.symbol ? "bg-gold-500/10 border-gold-500/30" : "bg-white dark:bg-navy-800 border-slate-200 dark:border-navy-700 hover:border-gold-500/20"}`}>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div>
-                      <div className="font-medium text-navy-950 dark:text-white text-sm">{stock.symbol}</div>
-                      <div className="text-[10px] text-slate-400">{stock.name}</div>
-                    </div>
+              <div
+                key={stock.symbol}
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelected(stock)}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected(stock); } }}
+                className={`w-full text-left p-4 rounded-xl border transition-all cursor-pointer ${selected?.symbol === stock.symbol ? "bg-gold-500/10 border-gold-500/30" : "bg-white dark:bg-navy-800 border-slate-200 dark:border-navy-700 hover:border-gold-500/20"}`}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-medium text-navy-950 dark:text-white text-sm">{stock.symbol}</div>
+                    <div className="text-[10px] text-slate-400">{stock.name}</div>
                   </div>
-                  <div className="text-right">
-                    <div className="text-sm font-medium text-navy-950 dark:text-white">{formatINR(stock.price)}</div>
-                    <div className={`text-xs ${stock.change_pct >= 0 ? "text-green-400" : "text-red-400"}`}>{stock.change_pct >= 0 ? "+" : ""}{stock.change_pct.toFixed(2)}%</div>
+                  <div className="flex items-center gap-3">
+                    <div className="text-right">
+                      <div className="text-sm font-medium text-navy-950 dark:text-white">{formatINR(stock.price)}</div>
+                      <div className={`text-xs ${stock.change_pct >= 0 ? "text-green-400" : "text-red-400"}`}>{stock.change_pct >= 0 ? "+" : ""}{stock.change_pct.toFixed(2)}%</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); void handleRemove(stock.symbol, "stock"); }}
+                      className="px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 text-xs font-medium text-red-400"
+                    >
+                      Remove
+                    </button>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 mt-2 flex-wrap">
@@ -334,7 +377,7 @@ export default function WatchlistPage() {
                   <span className="text-[10px] text-slate-500">Score: {stock.recommendation_score}</span>
                   <span className={`text-[10px] px-1.5 py-0.5 rounded ${stock.priority === "high" ? "bg-red-500/10 text-red-400" : stock.priority === "medium" ? "bg-gold-500/10 text-gold-500" : "bg-navy-700 text-slate-400"}`}>{stock.priority}</span>
                 </div>
-              </button>
+              </div>
             ))}
           </div>
 
@@ -342,14 +385,14 @@ export default function WatchlistPage() {
             {selected ? (
               <div className="bg-white dark:bg-navy-800 rounded-xl border border-slate-200 dark:border-navy-700 p-5 sticky top-20 space-y-4">
                 <div>
-                  <div className="flex items-start justify-between">
+                  <div className="flex items-start justify-between gap-2">
                     <div>
                       <h3 className="font-bold text-navy-950 dark:text-white">{selected.symbol}</h3>
                       <p className="text-xs text-slate-400">{selected.name} — {selected.sector}</p>
                     </div>
-                    <button onClick={() => handleRemove(selected.symbol)}
-                      className="text-xs text-red-500 hover:text-red-400 font-medium">
-                      Remove
+                    <button onClick={() => handleRemove(selected.symbol, "stock")}
+                      className="px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-xs text-red-400 font-medium">
+                      Remove from Watchlist
                     </button>
                   </div>
                 </div>

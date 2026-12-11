@@ -3,17 +3,24 @@ export {
   scoreStockVolumeSurge,
   scoreTechnicalConfluence,
   scoreNewsSentimentFactor,
+  scoreMomentum,
   type StockSignal,
   type NextDayScanResult,
   type NewsSentimentSummary,
   type TechnicalSnapshot,
   type ScanScope,
 } from "./scanner";
-export { generateAINextDayPicks, type AINextDayPick, type AINextDayReport } from "./ai-picks";
+export { generateAINextDayPicks, getLockedAINextDayPicks, type AINextDayPick, type AINextDayReport } from "./ai-picks";
 export {
   savePredictions,
   gradePendingPredictions,
   getAccuracyStats,
+  getLockedReport,
+  getLatestLockedReport,
+  isFinalizedAfter7PM,
+  saveLockedReport,
+  getPredictionsForDate,
+  currentISTClock,
   gradeBarOutcome,
   computeAccuracySummary,
   candleDateIST,
