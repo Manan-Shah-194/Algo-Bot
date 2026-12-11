@@ -5,6 +5,7 @@ import {
   fetchBlockDeals,
   fetchFIIDIIActivity,
   fetchAllNSEEquityList,
+  isPureEquitySymbol,
   getLastTradingDate,
   getTargetDate,
   type NSEBhavEntry,
@@ -817,6 +818,11 @@ export async function scanNextDayPicks(scope: ScanScope = "liquid"): Promise<Nex
         if (fb.latestDate) dataFromDate = fb.latestDate;
       }
     }
+
+    // Keep pure company equities only (strip ETFs/Mutual Funds/Index Funds listed under EQ)
+    const equityList = await fetchAllNSEEquityList().catch(() => [] as string[]);
+    const equitySet = equityList.length > 500 ? new Set(equityList.map(s => s.toUpperCase())) : null;
+    bhavData = bhavData.filter(b => isPureEquitySymbol(b.symbol) && (!equitySet || equitySet.has(b.symbol.toUpperCase())));
 
     const [deliveryData, bulkDeals, blockDeals, fiiDii, marketRegime] = await Promise.all([
       dataSource === "nse" ? fetchDeliveryData().catch(() => [] as NSEDeliveryEntry[]) : Promise.resolve([] as NSEDeliveryEntry[]),

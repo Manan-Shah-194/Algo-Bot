@@ -9,11 +9,20 @@ import OpportunitiesView from "@/components/hubs/screener/OpportunitiesView";
 import MAScannerView from "@/components/hubs/screener/MAScannerView";
 import StrategyBuilderView from "@/components/hubs/screener/StrategyBuilderView";
 import LongTermRadarView from "@/components/hubs/screener/LongTermRadarView";
+import OngoingMomentumView from "@/components/hubs/screener/OngoingMomentumView";
 
-type ScreenerTab = "ai-screener" | "discovery" | "opportunities" | "long-term" | "ma-scanner" | "strategies";
+type ScreenerTab =
+  | "ai-screener"
+  | "ongoing-momentum"
+  | "discovery"
+  | "opportunities"
+  | "long-term"
+  | "ma-scanner"
+  | "strategies";
 
 const TABS: { id: ScreenerTab; label: string }[] = [
   { id: "ai-screener", label: "AI Query Screener" },
+  { id: "ongoing-momentum", label: "Ongoing Momentum (Live)" },
   { id: "discovery", label: "Discovery Engine" },
   { id: "opportunities", label: "Opportunities" },
   { id: "long-term", label: "Long-Term (Multibagger)" },
@@ -72,6 +81,7 @@ function ScreenerHubInner() {
       </div>
 
       {activeTab === "ai-screener" && <NLScreenerView />}
+      {activeTab === "ongoing-momentum" && <OngoingMomentumView />}
       {activeTab === "discovery" && <DiscoveryView />}
       {activeTab === "opportunities" && <OpportunitiesView />}
       {activeTab === "long-term" && <LongTermRadarView />}

@@ -499,6 +499,9 @@ export default function Home() {
           <div className="border-t border-slate-100 dark:border-navy-800 pt-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
+                <Link href="/screener?tab=ongoing-momentum" className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 font-semibold transition-colors">
+                  ⚡ Ongoing Momentum (Live) →
+                </Link>
                 <Link href="/swing-analysis" className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-navy-800 text-slate-600 dark:text-slate-300 hover:text-gold-400 transition-colors">
                   Swing: {confirmedSwing.length > 0 ? `${confirmedSwing.map(s => s.ticker).join(", ")}` : "Scan →"}
                 </Link>

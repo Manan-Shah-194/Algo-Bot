@@ -20,6 +20,7 @@ const SIDEBAR_SECTIONS = [
     title: "Daily Desk",
     items: [
       { href: "/", label: "Daily Action Center", icon: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" },
+      { href: "/screener?tab=ongoing-momentum", label: "Ongoing Momentum (Live)", icon: "M13 10V3L4 14h7v7l9-11h-7z" },
       { href: "/next-day-picks", label: "Tomorrow's Picks", icon: "M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" },
       { href: "/swing-analysis", label: "Swing Analysis", icon: "M3 17l6-6 4 4 8-9M17 6h4v4" },
       { href: "/screener?tab=long-term", label: "Long-Term (Multibagger)", icon: "M13 10V3L4 14h7v7l9-11h-7z" },

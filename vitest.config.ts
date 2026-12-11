@@ -24,6 +24,7 @@ export default defineConfig({
       "tests/long-term-radar.test.ts",
       "tests/ma-scanner.test.ts",
       "tests/telegram.test.ts",
+      "tests/ongoing-momentum.test.ts",
     ],
   },
   resolve: {

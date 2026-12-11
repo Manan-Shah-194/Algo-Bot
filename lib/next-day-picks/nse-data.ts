@@ -314,17 +314,31 @@ export async function nseFetchText(url: string, retries = 3): Promise<string> {
   throw lastErr || new Error(`NSE text fetch failed after ${retries + 1} attempts: ${targetUrl}`);
 }
 
-function isEligibleSymbol(symbol: string, series: string): boolean {
-  const s = symbol.trim().toUpperCase();
-  const normalizedSeries = series.trim().toUpperCase();
+const NON_EQUITY_NAME_RE =
+  /\b(ETF|MUTUAL\s*FUND|EXCHANGE\s*TRADED|INDEX\s*FUND|BEES|REIT|INVIT|LIQUID\s*FUND|GOLD\s*FUND|SILVER\s*ETF|SOVEREIGN|GOVT\s*SEC|G-?SEC|DEBENTURE|NCD)\b|\bMF\s*[-–]/i;
+
+const NON_EQUITY_SYMBOL_RE =
+  /(BEES|IETF|ETF|GSEC|LIQUIDCASE|LIQUIDADD|LIQUID|GOLDBEES|SILVERBEES)$/i;
+
+const KNOWN_ETF_OR_INDEX_RE =
+  /^(NIFTY|BANKNIFTY|FINNIFTY|SENSEX|MIDCAP|CNX|EQUAL50|ESG|BIRLATOTAL|MAFANG|MON100|BHARAT22|CPSEETF|MASPTOP50|MODEFENCE|HEALTHY|SETF)/i;
+
+export function isPureEquitySymbol(symbol: string, companyName?: string | null): boolean {
+  const s = symbol.trim().toUpperCase().replace(/\.(NS|BO)$/i, "");
   if (!s || s.length > 30 || !/^[A-Z0-9&-]+$/.test(s)) return false;
-  if (normalizedSeries !== "EQ" && normalizedSeries !== "BE") return false;
   if (/-(RE|RS|PP|R|RIGHTS?)$/i.test(s)) return false;
-  if (/^(NIFTY|BANKNIFTY|FINNIFTY|SENSEX|MIDCAP|CNX)/i.test(s)) return false;
+  if (NON_EQUITY_SYMBOL_RE.test(s) || KNOWN_ETF_OR_INDEX_RE.test(s)) return false;
+  if (companyName && NON_EQUITY_NAME_RE.test(companyName)) return false;
   return true;
 }
 
-function parseNseNumber(v: unknown): number {
+function isEligibleSymbol(symbol: string, series: string, companyName?: string | null): boolean {
+  const normalizedSeries = series.trim().toUpperCase();
+  if (normalizedSeries !== "EQ" && normalizedSeries !== "BE") return false;
+  return isPureEquitySymbol(symbol, companyName);
+}
+
+export function parseNseNumber(v: unknown): number {
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
   if (v == null) return 0;
   const raw = String(v).replace(/,/g, "").trim().toUpperCase();
@@ -333,6 +347,8 @@ function parseNseNumber(v: unknown): number {
   if (crMatch) return parseFloat(crMatch[1]!) * 10_000_000;
   const lakhMatch = raw.match(/^(-?\d+(?:\.\d+)?)\s*(?:L|LAC|LACS|LAKHS?)$/);
   if (lakhMatch) return parseFloat(lakhMatch[1]!) * 100_000;
+  const kMatch = raw.match(/^(-?\d+(?:\.\d+)?)\s*K$/);
+  if (kMatch) return parseFloat(kMatch[1]!) * 1_000;
   const n = parseFloat(raw);
   return Number.isFinite(n) ? n : 0;
 }
@@ -340,18 +356,19 @@ function parseNseNumber(v: unknown): number {
 function mapToEntry(d: any): NSEBhavEntry | null {
   const symbol = d.symbol || d.metadata?.symbol;
   const series = String(d.series || d.metadata?.series || "EQ").toUpperCase();
-  if (!symbol || !isEligibleSymbol(String(symbol), series)) return null;
+  const companyName = d.companyName || d.meta?.companyName || d.metadata?.companyName || null;
+  if (!symbol || !isEligibleSymbol(String(symbol), series, companyName)) return null;
   const close = parseNseNumber(d.lastPrice ?? d.close ?? d.ltp ?? d.iep);
   if (!close || close <= 0) return null;
   const pctChange = parseNseNumber(d.pChange ?? d.perChange);
-  let prevClose = parseNseNumber(d.previousClose ?? d.prevClose);
+  let prevClose = parseNseNumber(d.previousClose ?? d.prevClose ?? d.prev_price);
   if (!prevClose && pctChange && close) {
     prevClose = close / (1 + pctChange / 100);
   }
-  const open = parseNseNumber(d.open) || close;
-  const high = parseNseNumber(d.dayHigh ?? d.high) || close;
-  const low = parseNseNumber(d.dayLow ?? d.low) || close;
-  const change = parseNseNumber(d.change ?? d.netPrice) || (prevClose ? close - prevClose : 0);
+  const open = parseNseNumber(d.open ?? d.open_price) || close;
+  const high = parseNseNumber(d.dayHigh ?? d.high ?? d.high_price) || close;
+  const low = parseNseNumber(d.dayLow ?? d.low ?? d.low_price) || close;
+  const change = parseNseNumber(d.change ?? d.netPrice ?? d.net_price) || (prevClose ? close - prevClose : 0);
   return {
     symbol,
     series,
@@ -362,8 +379,8 @@ function mapToEntry(d: any): NSEBhavEntry | null {
     prevClose,
     change,
     changePct: pctChange || (prevClose ? ((close - prevClose) / prevClose) * 100 : 0),
-    volume: parseNseNumber(d.totalTradedVolume ?? d.quantityTraded),
-    value: parseNseNumber(d.totalTradedValue),
+    volume: parseNseNumber(d.totalTradedVolume ?? d.quantityTraded ?? d.trade_quantity ?? d.volume),
+    value: parseNseNumber(d.totalTradedValue ?? d.turnover),
     totalTrades: parseNseNumber(d.totalTrades),
   };
 }
@@ -782,34 +799,117 @@ export async function fetchMostActive(): Promise<NSEBhavEntry[]> {
  * Fetch gainers and losers
  */
 export async function fetchGainersLosers(): Promise<{ gainers: NSEBhavEntry[]; losers: NSEBhavEntry[] }> {
-  return cached<{ gainers: NSEBhavEntry[]; losers: NSEBhavEntry[] }>("nse_gainers_losers", DATA_TTL, async () => {
+  return cached<{ gainers: NSEBhavEntry[]; losers: NSEBhavEntry[] }>("nse_gainers_losers_v2", 90_000, async () => {
     try {
       const [gJson, lJson] = await Promise.all([
-        nseFetch(`${NSE_HOME_URL}/api/live-analysis-variations?index=gainers`),
-        nseFetch(`${NSE_HOME_URL}/api/live-analysis-variations?index=losers`),
+        nseFetch(`${NSE_HOME_URL}/api/live-analysis-variations?index=gainers`).catch(() => null),
+        nseFetch(`${NSE_HOME_URL}/api/live-analysis-variations?index=loosers`).catch(() =>
+          nseFetch(`${NSE_HOME_URL}/api/live-analysis-variations?index=losers`).catch(() => null)
+        ),
       ]);
 
-      const mapEntry = (d: any): NSEBhavEntry => ({
-        symbol: d.symbol,
-        series: "EQ",
-        open: parseNseNumber(d.open),
-        high: parseNseNumber(d.dayHigh),
-        low: parseNseNumber(d.dayLow),
-        close: parseNseNumber(d.lastPrice ?? d.ltp),
-        prevClose: parseNseNumber(d.previousClose),
-        change: parseNseNumber(d.netPrice ?? d.change),
-        changePct: parseNseNumber(d.perChange ?? d.pChange),
-        volume: parseNseNumber(d.totalTradedVolume ?? d.quantityTraded),
-        value: parseNseNumber(d.totalTradedValue),
-        totalTrades: 0,
-      });
+      const extractBuckets = (json: any): NSEBhavEntry[] => {
+        if (!json) return [];
+        const raw = [
+          ...(json.allSec?.data || []),
+          ...(json.FOSec?.data || []),
+          ...(json.SecGtr20?.data || []),
+          ...(json.SecLwr20?.data || []),
+          ...(json.NIFTY?.data || []),
+          ...(json.data || []),
+        ];
+        const map = new Map<string, NSEBhavEntry>();
+        for (const item of raw) {
+          const mapped = mapToEntry(item);
+          if (mapped && !map.has(mapped.symbol)) map.set(mapped.symbol, mapped);
+        }
+        return [...map.values()];
+      };
 
       return {
-        gainers: ((gJson.NIFTY?.data || gJson.data || []) as any[]).filter((d: any) => d.symbol).map(mapEntry),
-        losers: ((lJson.NIFTY?.data || lJson.data || []) as any[]).filter((d: any) => d.symbol).map(mapEntry),
+        gainers: extractBuckets(gJson),
+        losers: extractBuckets(lJson),
       };
     } catch {
       return { gainers: [], losers: [] };
     }
   });
+}
+
+export interface LiveMoverEntry extends NSEBhavEntry {
+  week1VolRatio?: number;
+  sources: string[];
+}
+
+/**
+ * Fetches live intraday NSE movers (volume gainers + most active by vol/value + gainers/losers)
+ * with a short 90-second cache for real-time ongoing momentum scanning.
+ */
+export async function fetchLiveMarketMovers(forceRefresh = false): Promise<{
+  entries: LiveMoverEntry[];
+  source: "nse_live" | "unavailable";
+  timestamp: string;
+}> {
+  const fetchFn = async (): Promise<{
+    entries: LiveMoverEntry[];
+    source: "nse_live" | "unavailable";
+    timestamp: string;
+  }> => {
+    const [volGainersJson, mostActiveVol, mostActiveValJson, gl, equityList] = await Promise.all([
+      nseFetch(`${NSE_HOME_URL}/api/live-analysis-volume-gainers`).catch(() => null),
+      fetchMostActive().catch(() => [] as NSEBhavEntry[]),
+      nseFetch(`${NSE_HOME_URL}/api/live-analysis-most-active-securities?index=value`).catch(() => null),
+      fetchGainersLosers().catch(() => ({ gainers: [] as NSEBhavEntry[], losers: [] as NSEBhavEntry[] })),
+      fetchAllNSEEquityList().catch(() => [] as string[]),
+    ]);
+    const equitySet = equityList.length > 500 ? new Set(equityList.map(s => s.toUpperCase())) : null;
+
+    const merged = new Map<string, LiveMoverEntry>();
+    const upsert = (entry: NSEBhavEntry, src: string, week1VolRatio?: number) => {
+      const key = entry.symbol.toUpperCase();
+      if (!isPureEquitySymbol(key)) return;
+      if (equitySet && !equitySet.has(key)) return;
+      const existing = merged.get(key);
+      if (!existing) {
+        merged.set(key, {
+          ...entry,
+          symbol: key,
+          week1VolRatio,
+          sources: [src],
+        });
+      } else {
+        if (!existing.sources.includes(src)) existing.sources.push(src);
+        if (entry.high > existing.open && existing.high === existing.close) existing.high = entry.high;
+        if (entry.low < existing.low && entry.low > 0) existing.low = entry.low;
+        if (entry.volume > existing.volume) existing.volume = entry.volume;
+        if (entry.value > existing.value) existing.value = entry.value;
+        if (week1VolRatio && (!existing.week1VolRatio || week1VolRatio > existing.week1VolRatio)) {
+          existing.week1VolRatio = week1VolRatio;
+        }
+      }
+    };
+
+    for (const item of volGainersJson?.data || []) {
+      const mapped = mapToEntry(item);
+      const ratio = parseNseNumber(item.week1volChange);
+      if (mapped) upsert(mapped, "volume_gainer", ratio > 0 ? ratio : undefined);
+    }
+    for (const e of mostActiveVol) upsert(e, "most_active_vol");
+    for (const item of mostActiveValJson?.data || []) {
+      const mapped = mapToEntry(item);
+      if (mapped) upsert(mapped, "most_active_val");
+    }
+    for (const e of gl.gainers) upsert(e, "gainer");
+    for (const e of gl.losers) upsert(e, "loser");
+
+    const entries = [...merged.values()];
+    return {
+      entries,
+      source: entries.length > 0 ? "nse_live" : "unavailable",
+      timestamp: new Date().toISOString(),
+    };
+  };
+
+  if (forceRefresh) return fetchFn();
+  return cached("nse_live_movers_v2", 90_000, fetchFn);
 }
