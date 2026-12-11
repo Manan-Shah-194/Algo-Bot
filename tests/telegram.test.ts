@@ -264,5 +264,9 @@ describe("Multi-User 1:1 Telegram Notifications", () => {
 
     const linkRoute = fs.readFileSync(path.join(ROOT, "app/api/telegram/link/route.ts"), "utf8");
     expect(linkRoute).toContain("ensureTelegramWebhookForOrigin");
+
+    const middlewareSrc = fs.readFileSync(path.join(ROOT, "middleware.ts"), "utf8");
+    expect(middlewareSrc).toContain("/api/telegram/webhook");
+    expect(middlewareSrc).toContain("/api/cron");
   });
 });

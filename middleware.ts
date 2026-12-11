@@ -6,6 +6,8 @@ const PUBLIC_PATHS = [
   "/login",
   "/pending-approval",
   "/api/auth",
+  "/api/telegram/webhook",
+  "/api/cron",
   "/_next",
   "/favicon",
   "/icon",
