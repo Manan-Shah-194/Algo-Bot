@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireApproved } from "@/lib/api-auth";
 import {
   createTelegramLinkCode,
+  ensureTelegramWebhookForOrigin,
   getTelegramStatusForUser,
   pollAndVerifyTelegramLink,
   sendTelegramAlertToUser,
@@ -13,10 +14,22 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+function resolvePublicOrigin(req: NextRequest): string {
+  const host = (req.headers.get("x-forwarded-host") || req.headers.get("host") || req.nextUrl.host || "")
+    .split(",")[0]!
+    .trim();
+  const proto = (req.headers.get("x-forwarded-proto") || req.nextUrl.protocol.replace(":", "") || "https")
+    .split(",")[0]!
+    .trim();
+  if (host) return `${proto}://${host}`;
+  return req.nextUrl.origin;
+}
+
+export async function GET(req: NextRequest) {
   const auth = await requireApproved();
   if (auth.error) return auth.error;
   try {
+    await ensureTelegramWebhookForOrigin(resolvePublicOrigin(req));
     const status = await getTelegramStatusForUser(auth.userId);
     return NextResponse.json(status);
   } catch (e: any) {
@@ -28,6 +41,7 @@ export async function POST(req: NextRequest) {
   const auth = await requireApproved();
   if (auth.error) return auth.error;
   try {
+    await ensureTelegramWebhookForOrigin(resolvePublicOrigin(req));
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "");
 

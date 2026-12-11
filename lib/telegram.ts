@@ -71,6 +71,79 @@ export function isTelegramConfigured(): boolean {
   return Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
 }
 
+let _registeredWebhookUrl: string | null = null;
+let _webhookCheckAt = 0;
+const WEBHOOK_RECHECK_TTL = 15 * 60 * 1000;
+
+/**
+ * Automatically ensures Telegram's webhook points to `${origin}/api/telegram/webhook`
+ * when served from a real public HTTPS deployment (never registers localhost/127.0.0.1).
+ */
+export async function ensureTelegramWebhookForOrigin(origin?: string | null): Promise<string | null> {
+  if (process.env.VITEST) return null;
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token || !origin) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    parsed.protocol !== "https:" ||
+    !host ||
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "0.0.0.0" ||
+    host.endsWith(".local")
+  ) {
+    return null;
+  }
+
+  const targetUrl = `${parsed.origin}/api/telegram/webhook`;
+  if (_registeredWebhookUrl === targetUrl && Date.now() - _webhookCheckAt < WEBHOOK_RECHECK_TTL) {
+    return targetUrl;
+  }
+
+  try {
+    const infoRes = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
+    const infoJson = infoRes.ok ? await infoRes.json().catch(() => null) : null;
+    const currentUrl = String(infoJson?.result?.url || "");
+    if (currentUrl === targetUrl) {
+      _registeredWebhookUrl = targetUrl;
+      _webhookCheckAt = Date.now();
+      return targetUrl;
+    }
+
+    const secret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+    const setRes = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: targetUrl,
+        allowed_updates: ["message"],
+        // Drop stale queued updates only when migrating from no webhook so earlier test taps don't misfire.
+        drop_pending_updates: currentUrl === "",
+        ...(secret ? { secret_token: secret } : {}),
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (setRes.ok) {
+      _registeredWebhookUrl = targetUrl;
+      _webhookCheckAt = Date.now();
+      return targetUrl;
+    }
+  } catch {
+    // Non-fatal: alerts and UI continue cleanly even if Telegram rate-limits check
+  }
+  return null;
+}
+
 export function escapeTelegramHtml(text: string): string {
   return String(text)
     .replace(/&/g, "&amp;")
